@@ -36,6 +36,9 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
+/* Set to 1 only for a supervised left-wheel test. */
+#define LEFT_MOTOR_TEST 0
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -48,6 +51,7 @@ I2S_HandleTypeDef hi2s3;
 
 SPI_HandleTypeDef hspi1;
 
+TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
 
@@ -61,19 +65,6 @@ const osThreadAttr_t defaultTask_attributes = {
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* USER CODE BEGIN PV */
-
-/* One BTS7960 (IBT-2) module per motor. R_EN and L_EN are tied
- * together on each module and driven by its MOTOR_x_EN output.
- * RPWM/LPWM are level outputs: full speed, no variable-speed PWM. */
-typedef struct
-{
-  GPIO_TypeDef *drivePort;
-  uint16_t rpwmPin;
-  uint16_t lpwmPin;
-  GPIO_TypeDef *enablePort;
-  uint16_t enablePin;
-} BTS7960_Motor_t;
-
 
 typedef enum
 {
@@ -106,6 +97,7 @@ static void MX_SPI1_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM4_Init(void);
+static void MX_TIM1_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -127,21 +119,26 @@ static void Motor_Stop(void)
     __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
 }
 
-static void Motor_Forward(uint8_t speed)
+static void LeftMotor_Stop(void)
+{
+    HAL_GPIO_WritePin(GPIOD, R_EN_L_MOTOR_Pin | L_EN_L_MOTOR_Pin,
+                      GPIO_PIN_RESET);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
+}
 
+#if LEFT_MOTOR_TEST
+static void LeftMotor_Forward(uint8_t speed)
 {
     if (speed > 100) speed = 100;
-
-    Motor_Stop();
-
-    __HAL_TIM_SET_COMPARE(&htim3,
-                          TIM_CHANNEL_3,
-                          speed);
-
-    HAL_GPIO_WritePin(GPIOD,
-                      GPIO_PIN_0 | GPIO_PIN_1,
+    LeftMotor_Stop();
+    if (speed == 0) return;
+    uint32_t pulse = ((__HAL_TIM_GET_AUTORELOAD(&htim1) + 1U) * speed) / 100U;
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+    HAL_GPIO_WritePin(GPIOD, R_EN_L_MOTOR_Pin | L_EN_L_MOTOR_Pin,
                       GPIO_PIN_SET);
 }
+#endif
 
 /* USER CODE END 0 */
 
@@ -179,9 +176,11 @@ int main(void)
   MX_USART2_UART_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
+  MX_TIM1_Init();
   /* USER CODE BEGIN 2 */
 
   Motor_Stop();
+  LeftMotor_Stop();
 
   if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_3) != HAL_OK)
   {
@@ -189,6 +188,16 @@ int main(void)
   }
 
   if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2) != HAL_OK)
   {
     Error_Handler();
   }
@@ -367,6 +376,85 @@ static void MX_SPI1_Init(void)
 }
 
 /**
+  * @brief TIM1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM1_Init(void)
+{
+
+  /* USER CODE BEGIN TIM1_Init 0 */
+
+  /* USER CODE END TIM1_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+  TIM_BreakDeadTimeConfigTypeDef sBreakDeadTimeConfig = {0};
+
+  /* USER CODE BEGIN TIM1_Init 1 */
+
+  /* USER CODE END TIM1_Init 1 */
+  htim1.Instance = TIM1;
+  htim1.Init.Prescaler = 167;
+  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim1.Init.Period = 99;
+  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim1.Init.RepetitionCounter = 0;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim1, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  sConfigOC.OCIdleState = TIM_OCIDLESTATE_RESET;
+  sConfigOC.OCNIdleState = TIM_OCNIDLESTATE_RESET;
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sBreakDeadTimeConfig.OffStateRunMode = TIM_OSSR_DISABLE;
+  sBreakDeadTimeConfig.OffStateIDLEMode = TIM_OSSI_DISABLE;
+  sBreakDeadTimeConfig.LockLevel = TIM_LOCKLEVEL_OFF;
+  sBreakDeadTimeConfig.DeadTime = 0;
+  sBreakDeadTimeConfig.BreakState = TIM_BREAK_DISABLE;
+  sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
+  sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_DISABLE;
+  if (HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM1_Init 2 */
+
+  /* USER CODE END TIM1_Init 2 */
+  HAL_TIM_MspPostInit(&htim1);
+
+}
+
+/**
   * @brief TIM3 Initialization Function
   * @param None
   * @retval None
@@ -539,10 +627,7 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOD, LD4_Pin|LD3_Pin|LD5_Pin|LD6_Pin
-                          |R_EN_Pin|L_EN_Pin, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, MOTOR_A_EN_Pin|MOTOR_B_EN_Pin, GPIO_PIN_RESET);
+                          |R_EN_R_MOTOR_Pin|L_EN_R_MOTOR_Pin|R_EN_L_MOTOR_Pin|L_EN_L_MOTOR_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : CS_I2C_SPI_Pin */
   GPIO_InitStruct.Pin = CS_I2C_SPI_Pin;
@@ -587,9 +672,9 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(CLK_IN_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pins : LD4_Pin LD3_Pin LD5_Pin LD6_Pin
-                           R_EN_Pin L_EN_Pin */
+                           R_EN_R_MOTOR_Pin L_EN_R_MOTOR_Pin R_EN_L_MOTOR_Pin L_EN_L_MOTOR_Pin */
   GPIO_InitStruct.Pin = LD4_Pin|LD3_Pin|LD5_Pin|LD6_Pin
-                          |R_EN_Pin|L_EN_Pin;
+                          |R_EN_R_MOTOR_Pin|L_EN_R_MOTOR_Pin|R_EN_L_MOTOR_Pin|L_EN_L_MOTOR_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -600,13 +685,6 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(OTG_FS_OverCurrent_GPIO_Port, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : MOTOR_A_EN_Pin MOTOR_B_EN_Pin */
-  GPIO_InitStruct.Pin = MOTOR_A_EN_Pin|MOTOR_B_EN_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /*Configure GPIO pin : MEMS_INT2_Pin */
   GPIO_InitStruct.Pin = MEMS_INT2_Pin;
@@ -626,7 +704,13 @@ void StartMotorTask(void *argument)
     (void)argument;
 
     Motor_Stop();
+    LeftMotor_Stop();
     motorState = MOTOR_STATE_STOPPED;
+
+#if LEFT_MOTOR_TEST
+    uint32_t testStartMs = HAL_GetTick();
+    uint8_t testStage = 0;
+#endif
 
     uint16_t previous =
         (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
@@ -657,6 +741,23 @@ void StartMotorTask(void *argument)
         encoderCount = current;
         encoderDelta = delta;
         encoderPosition += delta;
+
+#if LEFT_MOTOR_TEST
+        uint32_t elapsedMs = HAL_GetTick() - testStartMs;
+        if (testStage == 0 && elapsedMs >= 3000U)
+        {
+            LeftMotor_Forward(30);
+            testStartMs = HAL_GetTick();
+            testStage = 1;
+            motorState = MOTOR_STATE_FORWARD;
+        }
+        else if (testStage == 1 && elapsedMs >= 2000U)
+        {
+            LeftMotor_Stop();
+            testStage = 2;
+            motorState = MOTOR_STATE_STOPPED;
+        }
+#endif
     }
 }
 
@@ -740,7 +841,7 @@ void Error_Handler(void)
 	  if (__HAL_RCC_GPIOD_IS_CLK_ENABLED())
 	  {
 	    HAL_GPIO_WritePin(GPIOD,
-	                      GPIO_PIN_0 | GPIO_PIN_1,
+	                      GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3,
 	                      GPIO_PIN_RESET);
 	  }
   /* User can add his own implementation to report the HAL error return state */
