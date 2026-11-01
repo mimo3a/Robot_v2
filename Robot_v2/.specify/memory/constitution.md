@@ -1,32 +1,30 @@
-﻿<!--
-Sync Impact Report
-Version change: 1.1.0 -> 1.1.1 (clarify robot variant identity; obligations unchanged)
-Modified principles: none.
-Added principles: none.
-Added sections: none; Hardware and Resource Constraints clarifies the V2 variant.
-Removed sections: none.
-Deferred placeholders: none.
-Known compliance gaps: obsolete wiring documentation; CPU fault and assertion handlers do not
-explicitly disable motor enables; unchecked thread creation; no project test suite found.
-Templates and commands unchanged; they consume this document at runtime.
-Remove this temporary report before committing the constitution.
--->
-
-# Robot_v2 Constitution
+﻿# Robot_v2 Constitution
 
 ## Core Principles
 
 ### I. Safe Motor States
 
-Motor outputs MUST remain disabled during initialization and idle operation until an explicit
-movement command is accepted. Supervised test motion MUST be explicitly enabled, bounded in
-speed and duration, and disabled in the normal build. Stop operations MUST disable bridge
-enable signals before clearing PWM outputs and MUST be safe to repeat. Direction changes MUST
-pass through a disabled state; opposite direction inputs MUST NOT be driven simultaneously.
-Initialization failures and fatal runtime faults MUST leave bridges disabled through a path
-that does not depend on the scheduler or a functioning tick. Reset-time disable behavior MUST
-be provided by the electrical design rather than assumed from firmware alone. These rules
-prevent unintended motion during startup, stopping, and failures.
+Motor outputs MUST remain disabled during initialization and after reset. Once ready, an
+explicit valid movement command MAY enable propulsion; an explicit valid normal STOP MUST
+instead select a persistent electrical brake state with zero propulsion demand. STOP MAY be
+accepted before the first movement command, but MUST NOT enable outputs before readiness.
+The brake state MUST remain selected without automatic timeout, including through connection
+loss, until a fresh valid movement command is accepted or a fatal fault/reset disables it.
+The brake state MUST NOT be described as active position holding or guaranteed parking torque.
+
+Initialization failures, reset, fatal runtime faults, and expiry of a movement command during
+DRIVE MUST disable the bridges. Disable operations MUST lower bridge enable signals before
+clearing PWM outputs. Entry to or exit from normal braking, and direction changes, MUST pass
+through a disabled state with output changes committed before re-enabling. Opposite direction
+inputs MUST NOT be driven simultaneously. Repeated STOP MUST preserve braking without a drive
+pulse. Supervised test motion MUST be explicitly enabled, bounded in speed and duration, and
+disabled in the normal build.
+
+Fatal disable MUST NOT depend on the scheduler, diagnostics, or a functioning tick. Reset-time
+disable behavior MUST be provided by the electrical design rather than assumed from firmware.
+Brake suitability MUST be verified for the installed drivers, motors, supply and thermal/load
+envelope before powered acceptance. These rules prevent unintended motion while distinguishing
+normal braking from failure shutdown.
 
 ### II. Bounded Timing and Explicit Ownership
 
@@ -172,4 +170,4 @@ the affected rule, scope, risk, compensating measures, maintainer approval, and 
 Permanent exceptions MUST be handled as amendments. Dependent Spec Kit templates and commands
 read this document at runtime and MUST NOT be changed merely to duplicate its contents.
 
-**Version**: 1.1.1 | **Ratified**: 2026-11-01 | **Last Amended**: 2026-11-01
+**Version**: 2.0.0 | **Ratified**: 2026-11-01 | **Last Amended**: 2026-11-01

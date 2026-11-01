@@ -1,92 +1,137 @@
-# Robot v2
+﻿# Robot V2
 
-STM32F407 Discovery based robot with dual DC motor control via L298N driver and FreeRTOS.
+Вторая версия мобильного робота с двумя уровнями управления:
 
-## Hardware
+- **STM32F407 Discovery** — моторы, датчики, энкодеры и управление с ограничениями по времени.
+- **Raspberry Pi 5** — планируемый верхний уровень: интерфейс, камера, ИИ, навигация, карты
+  и внешняя связь. Приложение Pi и рабочий межплатный протокол здесь ещё не подтверждены.
 
-| Component | Details |
-|---|---|
-| MCU board | STM32F407 Discovery |
-| Motor driver | L298N (dual H-bridge) |
-| Motors | 2x DC motor |
-| Motor power | 12V battery pack (separate) |
-| Board power | USB power bank |
+Этот репозиторий содержит проект STM32 на C, STM32 HAL и CMSIS-RTOS2 / FreeRTOS.
+Документ обновлён по коду и имеющимся сведениям; новая физическая приёмка не выполнялась.
 
-## Pin connections
+## Расположение проекта и документов
 
-### Motor A — L298N Channel A
-| L298N pin | STM32 pin | Function |
-|---|---|---|
-| IN1 | PB0 | Forward |
-| IN2 | PB1 | Reverse |
-| ENA | jumper | Always enabled (full speed) |
+Git root: `C:/RaspberryPI/Robot_v2`; проект STM32: `Robot_v2/` внутри него.
+Пути в этом README заданы относительно Git root.
 
-### Motor B — L298N Channel B
-| L298N pin | STM32 pin | Function |
-|---|---|---|
-| IN3 | PC4 | Forward |
-| IN4 | PC5 | Reverse |
-| ENB | jumper | Always enabled (full speed) |
+- [Актуальная карта BTS7960 / IBT-2 и подключения](Robot_v2/BTS7960_WIRING.md).
+- [Проверка исходной базы, противоречий и решений](Robot_v2/specs/001-safe-motor-control/review.md).
+- [Журнал выполненных проверок и ограничений](Robot_v2/specs/001-safe-motor-control/validation.md).
+- [Спецификация безопасного управления](Robot_v2/specs/001-safe-motor-control/spec.md).
+- [План](Robot_v2/specs/001-safe-motor-control/plan.md) и
+  [задачи](Robot_v2/specs/001-safe-motor-control/tasks.md).
+- [Конституция проекта](Robot_v2/.specify/memory/constitution.md).
 
-> **Note:** L298N VSS (5V logic) and GND must be connected to the STM32 board.
-> Motor VCC (12V) is powered separately from the battery pack.
-> GND of 12V battery and GND of power bank must be joined together.
+## Текущая аппаратная база
 
-## Software
+По одному полному **BTS7960 / IBT-2** на каждый **JGB37-520**. Это текущая конфигурация;
+описанная ниже историческая L298N-схема не является инструкцией подключения Robot V2.
 
-- **STM32CubeMX** generated HAL initialization
-- **FreeRTOS** (CMSIS-RTOS V2) with two tasks:
-  - `defaultTask` — UART status output every 500ms, blinks LD4
-  - `motorTask` — motor control sequence
+| Узел | Выводы / таймер | Статус |
+|------|----------------|--------|
+| Правый мотор | RPWM PB0 TIM3_CH3; LPWM PB1 TIM3_CH4; R_EN PD0; L_EN PD1 | Код/ioc; пользователь сообщил о проверке вращения |
+| Левый мотор | RPWM PE9 TIM1_CH1; LPWM PE11 TIM1_CH2; R_EN PD2; L_EN PD3 | Код/ioc; пользователь сообщил о проверке вращения |
+| Правый энкодер | A/C1 PB6 TIM4_CH1; B/C2 PB7 TIM4_CH2 | Пользователь сообщил о проверке; около 1320 отсчётов на оборот выходного вала |
+| Левый энкодер | План A/C1 PA15 TIM2_CH1; B/C2 PB3 TIM2_CH2 | TIM2 ещё не реализован в текущем коде/ioc; подключение и проверка не подтверждены |
+| PWM моторов | TIM1 и TIM3, по 10 кГц согласно настройкам | Расчёт конфигурации, не новая осциллограмма |
+| HAL timebase | TIM6 | Сохранить при дальнейших изменениях |
+| Моторное питание | Отдельный источник | Фактическое напряжение требует подтверждения; 12 V ранее обсуждалось, но не измерено здесь |
 
-### Motor task sequence
-1. Wait 1 second (power supply settling)
-2. Both motors forward for 2 seconds
-3. Both motors stop
-4. Task sleeps indefinitely
+Каждый EN имеет отдельный GPIO. Не использовать старые EN-jumpers или постоянную привязку
+EN к питанию как текущую схему. Сигнальные уровни конкретных модулей/энкодеров, внешние
+reset pull-downs EN, общую землю и независимое снятие моторного питания нужно подтвердить
+по [карте подключения](Robot_v2/BTS7960_WIRING.md) до разрешённых силовых испытаний.
+PA15/PB3 для будущего левого энкодера требуют освобождения JTAG/SWO; SWD PA13/PA14 сохраняется.
+Масштаб правого энкодера не копируется автоматически на левый.
 
-### UART debug output (USART2, 115200 baud)
-```
-Motor: waiting
-Motor: forward
-Motor: stopped
-```
+## Что делает текущая прошивка
 
-## Known issues and fixes
+- `LEFT_MOTOR_TEST` в обычной сборке — **0**. Автоматического запуска моторов нет.
+- После старта `motorTask` останавливает оба мотора и периодически читает правый TIM4.
+  В текущем коде знак правого энкодера корректируется через `delta = -delta`.
+- `Motor_Stop()` и `LeftMotor_Stop()` снимают EN перед очисткой PWM compare: это
+  **DISABLED**, допускающий выбег. Постоянный электрический **BRAKE ещё не реализован**.
+- `Error_Handler()` снимает EN PD0–PD3 при включённом GPIO clock. Это существующий фрагмент
+  защиты, а не доказательство всех CPU-fault/watchdog/временных сценариев.
+- `defaultTask` инициализирует USB Host, мигает LD4 и передаёт текстовое состояние через
+  блокирующий USART2, 115200 baud, примерно каждые 500 RTOS ticks.
+- Неблокирующий командный UART-протокол с CRC, сессиями и билетами пока не реализован.
+  Инициализированный USB Host CDC не доказывает готовую связь с Raspberry Pi.
 
-### PB4/PB5 → PC4/PC5 pin change
-Originally IN3/IN4 were on PB4/PB5. PB4 is the JTAG JTRST pin — it has an internal
-pull-up after reset, causing motor B to briefly spin before `MX_GPIO_Init()` reconfigures
-it. Moved to PC4/PC5 (plain GPIO with no special reset state) to fix this.
+Подробные текущие результаты см. в
+[validation.md](Robot_v2/specs/001-safe-motor-control/validation.md), включая отличие
+проверки кода от сообщённых пользователем результатов и новых испытаний.
 
-### Duplicate `MOTOR_GPIO_Port` define
-After the pin change, code had two conflicting defines:
-```c
-#define MOTOR_GPIO_Port GPIOB  // motor A
-#define MOTOR_GPIO_Port GPIOC  // motor B — overwrote the first one
-```
-The second define silently overrode the first, so motor A (PB0/PB1) received no signals.
-Fixed by using separate defines per channel: `MOTOR_A_GPIO_Port` and `MOTOR_B_GPIO_Port`.
+## Утверждённые цели следующей реализации
 
-### Power bank auto-shutoff
-The STM32F407 Discovery alone draws ~100mA. Most power banks cut off below 200–500mA,
-causing periodic resets (red power LED blinks, motors restart every ~30–60 seconds).
+Обычный STOP должен выбирать постоянный электрический BRAKE при исправном управлении.
+Fatal/reset и истечение MOVE во время DRIVE должны давать DISABLED. BRAKE не гарантирует
+удержания на уклоне, неподвижности или одновременной механической реакции колёс.
 
-**Solutions:**
-- Use a power bank with "always on" / low-current mode
-- Add a 47–100 Ohm resistor between 5V and GND to increase idle current draw
-- Use a dedicated LiPo + 5V boost converter without auto-off
+При потере подтверждённого прогресса управления все EN PD0–PD3 должны фактически стать Low
+за <=200 ms, включая watchdog/reset/output delay. Исправный DISABLED тоже считается
+прогрессом. Разница физического применения парных изменений PWM/EN TIM1/TIM3 — <=1 ms;
+аварийное отключение не ждёт синхронизации таймеров. Это целевые требования с будущими
+измерениями, не уже достигнутые характеристики. IWDG prescaler32/reload79 — только кандидат.
 
-## Project structure
+Спецификация и контракты также определяют local expiry, приоритет STOP, качество/возраст
+encoder data и проверку startup/preload/fault. Предложения MOVE 20 Hz и ограниченного
+силового допуска G1 не приняты автоматически; полная приёмка G2 остаётся отдельным этапом.
 
-```
+## Сборка и прошивка
+
+Открыть проект `Robot_v2/` в **STM32CubeIDE**:
+
+- `Project -> Build Project` — компиляция.
+- `Run -> Debug` — загрузка и отладка через ST-LINK, только как отдельно разрешённая операция.
+- `Run -> Run` — загрузка/запуск, также не часть одной лишь проверки документации.
+
+T001 выполнила изолированную baseline-сборку существующего проекта инструментами CubeIDE:
+GCC 13.3.1, GNU Make 4.4.1, Debug `gnu11`, без изменения исходников/настроек. Сборка прошла,
+но это не означает прошивку платы или прохождение аппаратной приёмки. Журнал и ограничения —
+в [validation.md](Robot_v2/specs/001-safe-motor-control/validation.md).
+
+Не подменять выбранную цепочку случайным GCC из PATH: при аудите там обнаружен другой
+Arm GCC 10.2.1. Будущие host-тесты и стендовый инструмент описаны в
+[quickstart.md](Robot_v2/specs/001-safe-motor-control/quickstart.md); их наличие и успешный
+запуск нельзя предполагать только по примерам команд.
+
+## История и прежние неисправности
+
+Этот раздел сохраняет контекст предыдущей конструкции, а не действующую схему или результаты
+новой проверки. Актуальные назначения — в таблице выше и отдельном wiring-документе.
+
+- Первоначальная версия использовала L298N, Motor A на PB0/PB1 и Motor B на PC4/PC5,
+  EN-jumpers и демонстрацию «ожидание 1 s, ход 2 s, остановка». Это историческая конфигурация;
+  её EN, питание и sequence нельзя переносить на нынешние IBT-2.
+- Старый README описывал перенос PB4/PB5 на PC4/PC5 после проблемы reset-состояния JTAG-пина
+  PB4 и нежелательного движения. Эти назначения не относятся к нынешнему левому TIM1 мотору.
+- В старой реализации отмечалось повторное определение `MOTOR_GPIO_Port`, из-за которого
+  одно определение заменяло другое. При дальнейшем развитии сохранять независимую привязку
+  портов/пинов каждого двигателя, а не возвращать общую неоднозначную константу.
+- Ранее сообщалось о самовыключении USB power bank и повторных reset. Актуальное питание
+  платы и поведение источника нужно проверять на конкретном стенде; прежние предположения
+  о токах/порогах не являются измерениями текущей системы. Контроль reset/EN и запрет
+  автоматического возобновления движения остаются необходимыми.
+
+История исходников доступна в Git:
+`4958b85` — motor PWM, TIM4 encoder, TIM6 timebase;
+`f8b2e5f` — левый TIM1 мотор и опциональный test flag.
+Наличие коммита доказывает изменение кода, не физическую приёмку новой системы.
+
+## Структура репозитория
+
+```text
+README.md                              этот документ, Git root
 Robot_v2/
-├── Core/
-│   ├── Inc/main.h          — pin definitions
-│   └── Src/main.c          — main logic, motor task, FreeRTOS setup
-├── Drivers/
-│   └── STM32F4xx_HAL_Driver/
-├── Middlewares/
-│   ├── Third_Party/FreeRTOS/
-│   └── ST/STM32_USB_Host_Library/
+  Robot_v2.ioc, .cproject               конфигурация STM32CubeMX/CubeIDE
+  Core/Inc/, Core/Src/, Core/Startup/   STM32 firmware
+  Drivers/, Middlewares/, USB_HOST/    HAL/CMSIS/RTOS/USB
+  BTS7960_WIRING.md                     текущая карта и статус подключений
+  .specify/                            Spec Kit, конституция и project-local feature pointer
+  specs/001-safe-motor-control/         спецификация, план, задачи и доказательства
 ```
+
+Будущие `Robot_v2/Tests/` и `Robot_v2/Tools/` не объявляются реализованными этой структурой.
+Правки T003 ограничены документацией; не выполняют запуск, подключение или физическую
+проверку робота и не создают коммит.
