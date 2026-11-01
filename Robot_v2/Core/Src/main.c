@@ -25,11 +25,26 @@
 /* USER CODE BEGIN Includes */
 
 #include <string.h>
+#include "robot_encoder.h"
 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+
+typedef struct
+{
+  uint32_t captured_tick_ms;
+  uint32_t sample_gap_ms;
+  uint32_t raw_left;
+  uint32_t raw_right;
+  RobotEncoder left;
+  RobotEncoder right;
+  uint32_t left_age_ms;
+  uint32_t right_age_ms;
+  bool left_stale;
+  bool right_stale;
+} EncoderDebugSnapshot;
 
 /* USER CODE END PTD */
 
@@ -38,6 +53,12 @@
 
 /* Set to 1 only for a supervised left-wheel test. */
 #define LEFT_MOTOR_TEST 0
+#define ENCODER_SAMPLE_PERIOD_MS 10U
+/* Evidence flags are deliberately conservative; change only after T010/rate proof. */
+#define LEFT_ENCODER_HARDWARE_VERIFIED false
+#define RIGHT_ENCODER_HARDWARE_VERIFIED true
+#define LEFT_ENCODER_RATE_VERIFIED false
+#define RIGHT_ENCODER_RATE_VERIFIED false
 
 /* USER CODE END PD */
 
@@ -52,6 +73,7 @@ I2S_HandleTypeDef hi2s3;
 SPI_HandleTypeDef hspi1;
 
 TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
 
@@ -83,9 +105,15 @@ const osThreadAttr_t motorTask_attributes = {
 };
 
 /* Для наблюдения в отладчике */
-static volatile uint16_t encoderCount = 0;
-static volatile int32_t encoderDelta = 0;
-static volatile int64_t encoderPosition = 0;
+/* Single writer: motorTask. No other task reads live int64 encoder state. */
+static RobotEncoder leftEncoder;
+static RobotEncoder rightEncoder;
+static volatile EncoderDebugSnapshot encoderSnapshot;
+/* Debugger: accept a copy only if sequence before/after is equal and even.
+ * Halted on an odd value means publication was interrupted; resume and retry.
+ * Volatile alone does not make a multiword snapshot coherent.
+ */
+static volatile uint32_t encoderSnapshotSequence = 0;
 
 /* USER CODE END PV */
 
@@ -98,6 +126,7 @@ static void MX_USART2_UART_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM4_Init(void);
 static void MX_TIM1_Init(void);
+static void MX_TIM2_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -108,6 +137,49 @@ void StartMotorTask(void *argument);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+static void Encoder_CaptureAndPublish(void)
+{
+    uint32_t irqState = __get_PRIMASK();
+    uint32_t leftRaw, rightRaw, nowMs, gapMs;
+    static uint32_t previousCaptureMs;
+    static bool haveCapture;
+
+    /* Bounded pair capture; no HAL waits, RTOS calls or arithmetic in this mask. */
+    __disable_irq();
+    leftRaw = __HAL_TIM_GET_COUNTER(&htim2);
+    rightRaw = (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
+    nowMs = HAL_GetTick();
+    __set_PRIMASK(irqState);
+
+    gapMs = haveCapture ? nowMs - previousCaptureMs : 0U;
+    previousCaptureMs = nowMs;
+    haveCapture = true;
+    robot_encoder_sample(&leftEncoder, leftRaw, nowMs, true);
+    robot_encoder_sample(&rightEncoder, rightRaw, nowMs, true);
+
+    /* Commit both wheels and their ages as one bounded publication.
+     * Raw fields are register observations even when hardware is unverified;
+     * positions/deltas must always be interpreted with their validity flags.
+     */
+    irqState = __get_PRIMASK();
+    __disable_irq();
+    ++encoderSnapshotSequence;
+    __DMB();
+    encoderSnapshot.captured_tick_ms = nowMs;
+    encoderSnapshot.sample_gap_ms = gapMs;
+    encoderSnapshot.raw_left = leftRaw;
+    encoderSnapshot.raw_right = rightRaw;
+    encoderSnapshot.left = leftEncoder;
+    encoderSnapshot.right = rightEncoder;
+    encoderSnapshot.left_age_ms = robot_encoder_age_ms(&leftEncoder, nowMs);
+    encoderSnapshot.right_age_ms = robot_encoder_age_ms(&rightEncoder, nowMs);
+    encoderSnapshot.left_stale = robot_encoder_is_stale(&leftEncoder, nowMs);
+    encoderSnapshot.right_stale = robot_encoder_is_stale(&rightEncoder, nowMs);
+    __DMB();
+    ++encoderSnapshotSequence;
+    __set_PRIMASK(irqState);
+}
 
 static void Motor_Stop(void)
 {
@@ -177,6 +249,7 @@ int main(void)
   MX_TIM3_Init();
   MX_TIM4_Init();
   MX_TIM1_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
 
   Motor_Stop();
@@ -202,7 +275,13 @@ int main(void)
     Error_Handler();
   }
 
+  __HAL_TIM_SET_COUNTER(&htim2, 0);
   __HAL_TIM_SET_COUNTER(&htim4, 0);
+
+  if (HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL) != HAL_OK)
+  {
+    Error_Handler();
+  }
 
   if (HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL) != HAL_OK)
   {
@@ -236,6 +315,10 @@ int main(void)
 
   /* USER CODE BEGIN RTOS_THREADS */
   motorTaskHandle = osThreadNew(StartMotorTask, NULL, &motorTask_attributes);
+  if (motorTaskHandle == NULL)
+  {
+    Error_Handler();
+  }
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -451,6 +534,55 @@ static void MX_TIM1_Init(void)
 
   /* USER CODE END TIM1_Init 2 */
   HAL_TIM_MspPostInit(&htim1);
+
+}
+
+/**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_Encoder_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 0;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 4294967295;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 4;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 4;
+  if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
 
 }
 
@@ -712,35 +844,32 @@ void StartMotorTask(void *argument)
     uint8_t testStage = 0;
 #endif
 
-    uint16_t previous =
-        (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
+    /* The configured RTOS tick is 1 kHz; do not silently reinterpret ms. */
+    if (osKernelGetTickFreq() != 1000U)
+    {
+        Error_Handler();
+    }
+    robot_encoder_init(&leftEncoder, 32U, 1,
+                       LEFT_ENCODER_HARDWARE_VERIFIED, LEFT_ENCODER_RATE_VERIFIED);
+    robot_encoder_init(&rightEncoder, 16U, -1,
+                       RIGHT_ENCODER_HARDWARE_VERIFIED, RIGHT_ENCODER_RATE_VERIFIED);
+    Encoder_CaptureAndPublish(); /* Establish baseline before integrating. */
+    uint32_t wakeTick = osKernelGetTickCount();
 
     for (;;)
     {
-        osDelay(10);  /* 10 тиков FreeRTOS */
-
-        uint16_t current =
-            (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
-
-        int32_t delta = (int32_t)current - (int32_t)previous;
-
-        /* Учитываем переход через 0 / 65535 */
-        if (delta > 32767)
+        wakeTick += ENCODER_SAMPLE_PERIOD_MS;
+        osStatus_t delayStatus = osDelayUntil(wakeTick);
+        if (delayStatus == osErrorParameter)
         {
-            delta -= 65536;
+            /* Missed deadline: capture the real gap, no fabricated catch-up samples. */
+            wakeTick = osKernelGetTickCount();
         }
-        else if (delta < -32768)
+        else if (delayStatus != osOK)
         {
-            delta += 65536;
+            Error_Handler();
         }
-
-        previous = current;
-
-        delta = -delta;
-
-        encoderCount = current;
-        encoderDelta = delta;
-        encoderPosition += delta;
+        Encoder_CaptureAndPublish();
 
 #if LEFT_MOTOR_TEST
         uint32_t elapsedMs = HAL_GetTick() - testStartMs;

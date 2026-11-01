@@ -1,6 +1,6 @@
 ﻿# Quickstart Validation: Sichere Motorsteuerung für Robot V2
 
-This guide includes future feature validation. Robot_v2/Tests/ now contains the minimal T004 harness; its single smoke check passed, not motor/encoder/protocol acceptance. Robot_v2/Tools/motor_bench.py and feature scenario suites remain planned. See validation.md and Robot_v2/Tests/README.md for current evidence.
+This guide includes future feature validation. T007/T008 implement the portable encoder module, checked dual encoder start,10ms nominal sampling and a paired debugger snapshot. T009 passed14/14 host tests and a full Debug rebuild of current generated sources without warning/error diagnostics; no fresh CubeMX generation was performed (regeneration-survival remains T042). T010 is complete by user-confirmed manual checks without motor power: approximately +1322 left/-1320 right raw counts per forward revolution, reverse directions and simultaneous independent counting. Maximum-rate bounds and powered acceptance remain unverified. Robot_v2/Tools/motor_bench.py and production motor/protocol implementations remain planned. See validation.md and Robot_v2/Tests/README.md for current evidence.
 Use the feature branch 001-safe-motor-control. Motor power stays disconnected until the applicable approved electrical gate; section 3 is the existing full G2, not approval for a new limited G1.
 
 ## 1. Build and host checks
@@ -45,6 +45,15 @@ PB6/PB7. Left connection is unconfirmed until this check passes. Rotate wheels s
 simultaneously by hand. Verify independent signs/counts; right should reproduce approximately
 1320 counts/output revolution under recorded counting method. Measure left independently.
 Missing/unverified capture must appear invalid; zero count must not be called proven standstill.
+
+For the current T008 debugger view, use `encoderSnapshot` and
+`encoderSnapshotSequence` in main.c. Accept a snapshot only if the sequence read
+before/after is equal and even. Raw registers are `raw_left` (TIM2) and `raw_right`
+(TIM4); per-wheel module state and validity are in `left`/`right`. Published age
+is relative to `captured_tick_ms`; account for elapsed time when observing later.
+Left hardware and both rate bounds are intentionally unverified, so position
+continuity is currently invalid. Right sign remains -1; left +1 is provisional.
+Do not enable evidence flags without the corresponding physical verification.
 
 Connect UART adapter TX -> PA3, RX <- PA2, common ground with verified 3.3 V levels. Use
 [link contract](contracts/motor-link.md) for framing/handshake/tickets. Planned CLI:

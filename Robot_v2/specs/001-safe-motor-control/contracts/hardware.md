@@ -4,8 +4,8 @@
 
 | Function | Assignment | Evidence |
 |----------|------------|----------|
-| Left encoder A/C1 | PA15 AF1 TIM2_CH1 | Maintainer's planned wiring; not confirmed connected/tested |
-| Left encoder B/C2 | PB3 AF1 TIM2_CH2 | Planned; shares JTAG/SWO role, disable JTAG/trace and keep SWD |
+| Left encoder A/C1 | PA15 AF1 TIM2_CH1 | Configured in T006; maintainer reports connection and manual counting; manual T010 procedure confirmed by user |
+| Left encoder B/C2 | PB3 AF1 TIM2_CH2 | Same user-reported connection; shares JTAG/SWO role, disable JTAG/trace and keep SWD |
 | Right encoder A/C1 | PB6 AF2 TIM4_CH1 | Maintainer reports connected and tested |
 | Right encoder B/C2 | PB7 AF2 TIM4_CH2 | Maintainer reports connected and tested |
 | Right motor RPWM / LPWM | PB0 / PB1, TIM3 CH3 / CH4 | Code/ioc plus maintainer reports tested motor; recheck wiring for new bench run |
@@ -15,13 +15,21 @@
 | Bench UART TX / RX | PA2 / PA3, USART2 | Configured baseline; adapter wiring to be verified |
 
 Two BTS7960/IBT-2 full-bridge modules, one per JGB37-520 motor, confirmed by maintainer.
-Right encoder approximately 1320 decoded counts per gearbox output revolution, tested by
-maintainer; counting mode/test method must be recorded when reproducing calibration.
-Left scale unmeasured. Motor supply discussed as 12 V but actual voltage not confirmed.
+Latest maintainer-reported manual forward output-wheel revolution: raw delta left +1322,
+right -1320. These are independent approximate measurements, not exact universal scales;
+software signs left +1/right -1 make robot-forward positive. See validation.md T010
+for method, user confirmations and evidence limits. Maximum decoded rates
+are not established by these observations. Motor supply discussed as12 V but actual
+voltage not confirmed.
+
+The user explicitly clarified that forward rotation increases the left raw counter
+and decreases the right raw counter. Motor-power-off, reverse direction and
+simultaneous independent counting checks were confirmed by the user; T010 is closed.
+This is manual functional evidence, not maximum-rate or powered-system acceptance.
 
 ## Required configuration changes
 
-Add TIM2 encoder quadrature with 32-bit reload 0xFFFFFFFF, prescaler 0; retain TIM4 16-bit
+TIM2 encoder quadrature was added in T006 with32-bit reload0xFFFFFFFF, prescaler0; retain TIM4 16-bit
 reload 0xFFFF and filter baseline initially, validate both filters at required edge rate.
 Use SWD only on PA13/PA14; no JTAG or SWO on PA15/PB3. Add pins to ioc and regenerate HAL/MSP
 initialization. Ensure source generation preserves application USER CODE and new module build
@@ -81,7 +89,7 @@ Robot_v2/BTS7960_WIRING.md was reconciled with current code/ioc in T002, with ex
 
 Current Motor_Stop/LeftMotor_Stop disable EN, not BRAKE. Preserve the verified PWM hardware;
 new BRAKE needs distinct implementation and measurement. LEFT_MOTOR_TEST stays 0 in a normal
-build. PA15/PB3 are only planned left inputs; right ~1320 is not an automatic left scale.
+build. PA15/PB3 are configured left inputs with user-reported manual counts; right ~1320 is not an automatic left scale (latest left report ~1322).
 
 Pair acceptance is atomic in software; TIM1 and TIM3 output commits need not be simultaneous.
 D-SKEW is approved: physical PWM/EN application skew <=1 ms, verified by real output traces before final acceptance; software register timing or wheel mechanics is not a substitute. Keep preload

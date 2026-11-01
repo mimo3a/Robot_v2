@@ -117,6 +117,8 @@ void Error_Handler(void);
 #define SWDIO_GPIO_Port GPIOA
 #define SWCLK_Pin GPIO_PIN_14
 #define SWCLK_GPIO_Port GPIOA
+#define TIM2_CH1_L_ENCODER_Pin GPIO_PIN_15
+#define TIM2_CH1_L_ENCODER_GPIO_Port GPIOA
 #define I2S3_SCK_Pin GPIO_PIN_10
 #define I2S3_SCK_GPIO_Port GPIOC
 #define I2S3_SD_Pin GPIO_PIN_12
@@ -131,6 +133,12 @@ void Error_Handler(void);
 #define L_EN_L_MOTOR_GPIO_Port GPIOD
 #define OTG_FS_OverCurrent_Pin GPIO_PIN_5
 #define OTG_FS_OverCurrent_GPIO_Port GPIOD
+#define TIM2_CH2_L_ENCODER_Pin GPIO_PIN_3
+#define TIM2_CH2_L_ENCODER_GPIO_Port GPIOB
+#define TIM4_CH1_R_ENCODER_Pin GPIO_PIN_6
+#define TIM4_CH1_R_ENCODER_GPIO_Port GPIOB
+#define TIM4_CH2_R_ENCODER_Pin GPIO_PIN_7
+#define TIM4_CH2_R_ENCODER_GPIO_Port GPIOB
 #define MEMS_INT2_Pin GPIO_PIN_1
 #define MEMS_INT2_GPIO_Port GPIOE
 

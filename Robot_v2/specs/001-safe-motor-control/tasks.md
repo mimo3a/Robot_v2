@@ -4,7 +4,7 @@
 **Вход**: Robot_v2/specs/001-safe-motor-control/{spec.md,plan.md,review.md,research.md,data-model.md,contracts/,quickstart.md}.
 **Корень всех файловых путей задач**: `C:/RaspberryPI/Robot_v2` (Git root).
 **Проект STM32**: `Robot_v2/`. Tests, Tools и specs остаются в этом подкаталоге.
-**Статус**: T000–T003 и T004 (минимальный host C11/CTest каркас, smoke1/1) выполнены с доказательствами в validation.md; остальные 45 задач открыты. ID переупорядочены относительно
+**Статус**: T000–T010 выполнены с доказательствами в validation.md;14/14 host PASS (13 encoder + smoke), полная Debug-пересборка текущих сгенерированных исходников PASS без warnings/errors. Остальные 39 задач открыты. T010 закрыта по подтверждённой пользователем ручной проверке без моторного питания. Повторная генерация CubeMX в T009 не выполнялась; regeneration-survival проверка остаётся T042. ID переупорядочены относительно
 предыдущих T001–T048; старые ссылки на ID из обсуждений не являются текущими зависимостями.
 **Tests**: сохраняются проверки, требуемые spec/constitution; никакого запуска на этом этапе.
 
@@ -29,12 +29,12 @@
 Цель: подготовить второй encoder до сложного link foundation. Независимая проверка — ручное
 вращение без силового питания, просмотр debugger; UART/RNG не нужны.
 
-- [ ] T005 [P] [US4] Написать Robot_v2/Tests/test_encoder.c: 16-/32-bit modular delta в обе стороны, half-range ambiguity, независимые знаки, int64 position/overflow, boot zero, gap >20 ms, stale >100 ms, missing/unverified flags; явно проверить, что отсутствие импульсов не доказывает ни исправный кабель, ни неподвижность.
-- [ ] T006 [US4] Добавить только TIM2 encoder PA15 CH1/PB3 CH2 AF1, prescaler 0, ARR 0xFFFFFFFF в Robot_v2/Robot_v2.ioc; сохранить TIM4 PB6/PB7 ARR 0xFFFF, TIM6, существующие PWM и LEFT_MOTOR_TEST=0; SWD PA13/PA14 сохранить, JTAG/SWO на PA15/PB3 отключить, затем регенерировать с сохранением USER CODE без добавления протокола/RNG как предпосылки.
-- [ ] T007 [US4] Реализовать Robot_v2/Core/Inc/robot_encoder.h и Robot_v2/Core/Src/robot_encoder.c: raw/previous unsigned соответствующей ширины, delta и position int64, отдельная полярность/достоверность/возраст каждого колеса, invalid continuity после превышения gap; ~1320 справа оставить approximate metadata, не переносить налево.
-- [ ] T008 [US4] Подключить чтение обоих счётчиков и согласованные debugger snapshots в USER CODE Robot_v2/Core/Src/main.c и Robot_v2/Core/Src/stm32f4xx_hal_msp.c: 10 ms nominal sample, gap <=20 ms и плановый envelope <=100000 decoded counts/s с будущим физическим доказательством; не выдавать недоказанную continuity за valid.
-- [ ] T009 [US4] Выполнить host encoder suite и доступную сборку после регенерации; записать результаты и оставшиеся неопределённости в Robot_v2/specs/001-safe-motor-control/validation.md. Сборка не означает подтверждение подключения левого encoder.
-- [ ] T010 [US4] При доступной плате без моторного питания вручную проверить PA15/PB3 слева, PB6/PB7 справа, знак каждого и независимое одновременное вращение; отдельно измерить левый counts/output revolution и воспроизвести ~1320 справа; записать метод/обороты/результат в Robot_v2/specs/001-safe-motor-control/validation.md. Без платы задача остаётся открытой; независимую host/G0 подготовку можно продолжать.
+- [X] T005 [P] [US4] Написать Robot_v2/Tests/test_encoder.c: 16-/32-bit modular delta в обе стороны, half-range ambiguity, независимые знаки, int64 position/overflow, boot zero, gap >20 ms, stale >100 ms, missing/unverified flags; явно проверить, что отсутствие импульсов не доказывает ни исправный кабель, ни неподвижность.
+- [X] T006 [US4] Добавить только TIM2 encoder PA15 CH1/PB3 CH2 AF1, prescaler 0, ARR 0xFFFFFFFF в Robot_v2/Robot_v2.ioc; сохранить TIM4 PB6/PB7 ARR 0xFFFF, TIM6, существующие PWM и LEFT_MOTOR_TEST=0; SWD PA13/PA14 сохранить, JTAG/SWO на PA15/PB3 отключить, затем регенерировать с сохранением USER CODE без добавления протокола/RNG как предпосылки.
+- [X] T007 [US4] Реализовать Robot_v2/Core/Inc/robot_encoder.h и Robot_v2/Core/Src/robot_encoder.c: raw/previous unsigned соответствующей ширины, delta и position int64, отдельная полярность/достоверность/возраст каждого колеса, invalid continuity после превышения gap; ~1320 справа оставить approximate metadata, не переносить налево.
+- [X] T008 [US4] Подключить чтение обоих счётчиков и согласованные debugger snapshots в USER CODE Robot_v2/Core/Src/main.c и Robot_v2/Core/Src/stm32f4xx_hal_msp.c: 10 ms nominal sample, gap <=20 ms и плановый envelope <=100000 decoded counts/s с будущим физическим доказательством; не выдавать недоказанную continuity за valid.
+- [X] T009 [US4] Выполнить host encoder suite и доступную сборку после регенерации; записать результаты и оставшиеся неопределённости в Robot_v2/specs/001-safe-motor-control/validation.md. Сборка не означает подтверждение подключения левого encoder.
+- [X] T010 [US4] При доступной плате без моторного питания вручную проверить PA15/PB3 слева, PB6/PB7 справа, знак каждого и независимое одновременное вращение; отдельно измерить левый counts/output revolution и воспроизвести ~1320 справа; записать метод/обороты/результат в Robot_v2/specs/001-safe-motor-control/validation.md. Без платы задача остаётся открытой; независимую host/G0 подготовку можно продолжать.
 
 ## Фаза 3 — Аппаратный слой и нормальный STOP (US1, P1)
 

@@ -1,8 +1,9 @@
 ﻿# Validation record: Robot V2 safe motor control
 
-Date: 2026-11-01. Scope of this run: T001 environment/path/baseline-build audit and its
-prerequisite T000 baseline record. No feature source implementation, flashing, motor run,
-physical measurement, dependency installation, or commit was performed.
+Record opened 2026-11-01 for T000/T001 and extended by the task-specific sections below.
+Earlier sections describe their original execution boundary; later sections supersede
+their historical open-status statements. Agent actions and user-reported observations
+are attributed separately. Current task checkbox state is authoritative.
 
 ## Task evidence and status
 
@@ -13,7 +14,204 @@ physical measurement, dependency installation, or commit was performed.
 | T002 | COMPLETE: wiring documentation reconciled | Static code/ioc and contract cross-check only; no physical tests |
 | T003 | COMPLETE: Git-root README corrected | Documentation and local-link checks only; no new physical acceptance |
 | T004 | COMPLETE: minimal native C11 CMake/CTest harness | MSVC build succeeds; harness smoke1/1 passes; no firmware behavior tested |
-| T005–T049 | OPEN | No completion inferred from previous work or this compilation |
+| T005 | COMPLETE: encoder scenarios authored and compile-checked | RED stage:12 cases fail explicitly because the T007 implementation adapter is absent; no algorithm acceptance |
+| T006 | COMPLETE: user-generated TIM2 configuration statically reviewed and target build confirmed | User-supplied CubeIDE build log:0 errors,0 warnings; no encoder operation or physical acceptance inferred |
+| T007 | COMPLETE: portable per-instance encoder module and real test adapter | MSVC strict C11 build and14/14 CTest PASS; standalone Cortex-M4 GCC compile passed; no target integration/physical acceptance |
+| T008 | COMPLETE: checked dual encoder start, periodic sampling and paired debugger snapshot | main.c ARM compile with -Wall -Werror passed;14/14 host tests pass; scheduling/wiring not measured |
+| T009 | COMPLETE: host suite and full Debug rebuild of current generated sources |14/14 host PASS; firmware compile/link exit0 with no warning/error diagnostics; fresh CubeMX generation not performed |
+| T010 | COMPLETE: user-confirmed manual checks without motor power | Left +1322/right -1320 per forward revolution; reverse directions and simultaneous independent counts confirmed; no maximum-rate or powered acceptance |
+| T011–T049 | OPEN | No completion inferred from previous work or this compilation |
+
+## T010: manual encoder evidence (complete by user confirmation)
+
+The user invoked `T0010` (interpreted as T010) and supplied `left +1322 right -1320`.
+In the ongoing one-full-wheel-forward-revolution procedure, this is recorded as:
+
+| Wheel | Counter / pins | Reported raw delta per forward output-wheel revolution | Software polarity |
+|-------|----------------|---------------------------------------------------------|-------------------|
+| Left | TIM2 PA15/PB3,32-bit | +1322 | +1, consistent with reported forward count |
+| Right | TIM4 PB6/PB7,16-bit | -1320 | -1, maps reported raw count to robot-forward positive |
+
+Method: manual wheel rotation with debugger observation of encoderSnapshot.raw_left
+and raw_right, as discussed with the user. One revolution per wheel is the context;
+no repeated multi-revolution calibration, raw endpoints or uncertainty estimate was
+provided. Treat1322 and1320 as separate approximate observations, not exact physical
+constants. The earlier left +1320 report is refined by the latest +1322 observation.
+Prior messages establish connection and counting of each encoder separately.
+
+The user subsequently explicitly confirmed motor power physically removed, reverse
+direction checks for both wheels, and independent counting during simultaneous rotation.
+These procedure items are now recorded as user-confirmed, not agent-observed.
+
+The user resolved the intervening wording discrepancy explicitly: left raw counter
+increases for forward left-wheel rotation; right raw counter decreases for forward
+right-wheel rotation. This confirms the earlier +1322/-1320 report and current
+software polarities left +1/right -1. T010 is complete on the basis of the user's
+manual observations and confirmations, not agent-operated hardware testing.
+No agent board access,
+flashing, motor run, firmware/.ioc edits or commit occurred in this documentation step.
+Both maximum-rate bounds, supply/output electrical levels, runtime timing and powered
+acceptance remain outside this manual result. Hardware/rate flags in main.c are unchanged.
+
+## T009: host suite and full firmware rebuild
+
+Used the existing CubeIDE-generated Debug makefiles, including robot_encoder.c in
+Core/Src/subdir.mk and robot_encoder.o in objects.list. No manual build-file edits.
+The sources include the user's TIM2 generation reviewed in T006 plus T007/T008
+USER CODE integration. A fresh CubeMX generation was not run and .ioc was not
+changed; this run proves build/link of current generated sources, not survival of
+another generation. The separate regenerate/rebuild check remains under T042.
+
+Toolchain: bundled STM32 ARM GCC13.3.1, GNU Make4.4.1; host CMake/CTest4.3.1,
+MSVC19.44 /W4 /WX, Visual Studio2022 x64. No dependency installations.
+Commands from STM32 project root, with the bundled compiler/make directory on
+the process PATH (the older system GCC shim was not used):
+
+```powershell
+make -C Debug -B -j8 all
+cmake -S Tests -B Tests/build -G "Visual Studio 17 2022" -A x64
+cmake --build Tests/build --config Debug
+ctest --test-dir Tests/build -C Debug --output-on-failure
+arm-none-eabi-nm Debug/Robot_v2.elf
+```
+
+Full firmware rebuild exited0; log Tests/build/t009-firmware-build.log contains
+zero warning/error diagnostic lines. Size: text59644, data128, bss23536,
+total83308 bytes (0x1456c). Link succeeded within the existing linker memory
+regions; this does not measure runtime heap/stack margins. ELF SHA256:
+DEB224864BA55C5E94092FBC2A59363E5CB8ABC48C04FB112063BC3F3962533A.
+nm confirms robot_encoder_init/sample/age_ms/is_stale, leftEncoder, rightEncoder,
+encoderSnapshot and encoderSnapshotSequence are present in the linked ELF.
+Host configure/build succeeded;14/14 tests passed (13 encoder +1 smoke).
+No source/config edits, flashing, motor operation or commit were performed in T009.
+LEFT_MOTOR_TEST remains0, TIM6 and existing motor maps are unchanged.
+
+### User-reported manual observations received before T009
+
+The user reported the encoders physically connected and independently counting
+when their corresponding wheel was rotated. Following the requested one full
+left-wheel forward revolution, the user reported `1320 +`: approximately1320
+positive counts per output-wheel revolution, supporting the provisional left +1
+sign. These are user reports, not agent-observed measurements. Raw start/end values,
+repeat count, instrument/image identity and explicit test power/logic voltage
+confirmation were not supplied. Right approximately1320 remains earlier baseline;
+no new right-revolution result was supplied. Simultaneous independent rotation and
+a complete both-direction procedure are not established by the messages.
+
+T010 therefore remains open. Maximum decoded rate, encoder supply/output levels,
+actual motor supply, timing under load and powered release gates remain unconfirmed.
+No source verification flags were changed: left hardware false and both rate flags
+false still produce conservative invalid continuity. The user report does not
+justify asserting either rate bound or full physical acceptance.
+
+## T008: dual timer integration and debugger publication
+
+Changes are confined to USER CODE in main.c. Both counters are reset before checked
+HAL_TIM_Encoder_Start calls (TIM2 and TIM4). A failed start or failed motorTask
+creation enters existing Error_Handler. One motorTask owns both RobotEncoder instances;
+the former right-only encoderCount/encoderDelta/encoderPosition globals are replaced
+by encoderSnapshot. Initial capture establishes the baseline before periodic sampling.
+The existing 1kHz RTOS tick is checked at task entry; osDelayUntil schedules nominal
+10ms captures. A missed deadline samples the actual gap and resynchronizes without
+invented catch-up samples; other delay errors enter Error_Handler.
+
+Right polarity remains -1 and hardware_verified=true based on the prior user report.
+Left polarity +1 is provisional, hardware_verified=false. Both rate_verified flags
+remain false:100000 decoded counts/s is a design envelope, not measured evidence.
+Thus neither position currently claims valid continuity; left capture_valid remains
+false and right capture_valid may be true while continuity_valid remains false.
+The left numeric position zero is an invalid placeholder, not measured stillness.
+The module retains its >20ms gap invalidation and >100ms stale rules. No automatic
+reinitialization hides lost continuity. Verification flags must not be enabled simply
+to obtain nonzero position; physical evidence is still required.
+
+TIM2/TIM4 register reads and the HAL millisecond timestamp are captured in a short
+PRIMASK-preserving interrupt mask. Separate snapshot publication copies both module
+states and ages under another bounded mask, with DMB and an odd/even sequence counter.
+No UART I/O or RTOS wait occurs in either mask. This provides a software pair snapshot,
+not simultaneous hardware latching or mechanical synchronization. No runtime task
+reads these volatile multiword fields without a synchronization contract.
+
+Debugger procedure (future board check, not performed): inspect encoderSnapshotSequence
+before and after reading encoderSnapshot; accept only equal even sequence values.
+If halted with an odd sequence, resume to finish publication and retry. raw_left and
+raw_right are unsigned register observations even for unverified hardware; left/right
+contain the associated reason, validity and position fields. captured_tick_ms and
+sample_gap_ms show acquisition timing. Age/stale fields describe publication time;
+they do not continue updating while the task/debugger is stopped. For later observation,
+add unsigned now_ms-captured_tick_ms to the published age (or recalculate from each
+valid sampled_tick_ms); an uninitialized encoder remains stale. A debugger halt may
+cause a real >20ms gap on resume and must not be treated as an uninterrupted run.
+
+Validation: bundled ARM GCC13.3.1 compiled current main.c with project includes,
+gnu11/Cortex-M4/hard-float flags, -Wall -Werror, output Tests/build/main_t008.o:
+exit0, no diagnostics. Static stack reports: Encoder_CaptureAndPublish56 bytes and
+StartMotorTask32 bytes; these are not runtime stack-headroom measurements.
+CTest14/14 passed (13 encoder scenarios + smoke); no new host algorithm was introduced.
+Full CubeIDE link/regeneration checks remain T009. MSP was reviewed and left unchanged:
+existing AF1 TIM2 PA15/PB3 and AF2 TIM4 PB6/PB7 already satisfy this integration.
+IOC and MSP SHA256 remain respectively
+32DAC84949D48F18AE4C4105F71108D78977117A90A12D99189F5E96E90E5ECB and
+D79A96DAB7941A734CE675BA64929D792FAB97DDC39F4C88A2119C542FE941FF.
+TIM6, PWM settings and LEFT_MOTOR_TEST=0 are preserved. No flashing, motor operation,
+physical timing/wiring/sign/scale measurement, or commit was performed.
+
+## T007: portable encoder module
+
+Implemented Core/Inc/robot_encoder.h and Core/Src/robot_encoder.c without HAL,
+RTOS, allocation or shared mutable state. Each caller-owned instance has unsigned
+raw/previous counts (16-bit values masked in uint32 storage), independent polarity,
+int64 delta/position, capture and continuity validity, reason and wrap-safe age.
+First verified capture establishes zero-relative baseline. Exact half-range,
+gap >20ms, unverified rate, failed/unverified capture, excessive observed rate
+or position overflow latch invalid continuity until explicit init, preserving position.
+Later successful captures may refresh capture validity/age without restoring continuity.
+Stale means no baseline or age >100ms; failure does not refresh the last successful
+capture timestamp. Zero pulses do not prove cable health or mechanical standstill.
+Right1320 counts/output revolution is explicitly approximate metadata, unused in
+count arithmetic; no left calibration or physical verification is assumed.
+
+Tests now link the real production module through support/encoder_test_adapter.c.
+The adapter has one embedded implementation per test instance and copies observation
+fields; only the explicit accumulator-boundary injection writes position back.
+The original12 scenarios pass; an additional case checks invalid width/polarity,
+16-bit masking, initial freshness, failed-capture age, latched failure on recovery
+and zero-duration count changes. No duplicate encoder algorithm exists in the adapter.
+
+Commands from STM32 project root (installed bundled CMake/CTest4.3.1):
+
+```powershell
+cmake -S Tests -B Tests/build -G "Visual Studio 17 2022" -A x64 -U ROBOT_ENCODER_TEST_ADAPTER
+cmake --build Tests/build --config Debug
+ctest --test-dir Tests/build -C Debug --output-on-failure
+arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -Wall -Wextra -Wpedantic -Werror -ICore/Inc -c Core/Src/robot_encoder.c -o Tests/build/robot_encoder_arm.o
+```
+
+Results: MSVC19.44 C11 /W4 /WX build succeeded;14/14 tests passed (13 encoder,
+1 harness smoke). Bundled ARM GCC13.3.1 standalone compilation succeeded with
+warnings treated as errors. This is not a full CubeIDE link or module-inclusion
+check; T009 remains open pending T008 integration. No generated source, .ioc,
+vendor code or Debug build file was edited. No flashing, motor run or commit.
+
+## T006: TIM2 configuration and target compilation
+
+On 2026-11-01, the user supplied the CubeIDE `make -j32 all` result ending at
+16:06:13 (elapsed1.946s): `Robot_v2.elf` linked successfully,0 errors and0 warnings.
+Reported size: text57516 bytes, data128 bytes, bss23320 bytes, total80964 bytes
+(0x13c44). This is user-provided build evidence; the agent did not rerun the build.
+
+The preceding static review confirmed TIM2 encoder TI12, PA15/PB3 AF1,
+prescaler0 and ARR0xFFFFFFFF in generated initialization, with its initialization
+called from main. TIM4 PB6/PB7 with ARR0xFFFF, TIM6, motor PWM settings,
+SWD PA13/PA14 and LEFT_MOTOR_TEST=0 were preserved; SWV is disabled.
+USER CODE blocks were compared against HEAD with line endings normalized:
+47 blocks in main.c,40 in stm32f4xx_hal_msp.c and7 in main.h, none changed or missing.
+
+The agent did not modify firmware or Robot_v2.ioc during this review/closure.
+IOC SHA256 remains `32DAC84949D48F18AE4C4105F71108D78977117A90A12D99189F5E96E90E5ECB`.
+Starting and sampling TIM2 remains T008. Left encoder wiring, direction and counts
+per revolution remain unconfirmed physical work under T010. No flashing, motor run,
+or physical acceptance test was performed or marked complete.
 
 Requirements quality gate: requirements.md16/16 checked, no unchecked custom checklist found.
 Read-only gate; checklist files were not edited by this implementation run. Existing statements
@@ -156,7 +354,7 @@ LEFT_MOTOR_TEST remains0. No MCU peripheral/flash connection was attempted.
 | FR-015 / SC-009, all PD0-PD3 Low<=200ms after lost healthy progress | Not implemented/tested; IWDG32/79 remains a candidate |
 | FR-016 / SC-010, actual PWM/EN skew<=1ms | Not implemented/measured; no mechanical simultaneity claimed |
 | Left encoder / supply / reset pull-downs / module thermal envelope | Still unconfirmed physically |
-| Host tests | Minimal harness smoke1/1 passes in T004; motor/encoder/protocol scenario suites remain unimplemented. pyserial still pending. |
+| Host tests | Smoke passes; T005 encoder scenarios compile but12 fail at the missing-implementation guard. Motor/protocol suites remain unimplemented; pyserial still pending. |
 | Flash/motor/physical tests | Not run |
 
 T001 ends after this environment audit and baseline result. T002 and subsequent tasks are not
@@ -252,3 +450,53 @@ Source/configuration aggregate hash is checked against the unchanged baseline be
 Only T004 was newly completed; host encoder/motor/protocol tests and all physical acceptance
 remain open. requirements checklist remained read-only16/16. No board/flash/motor operation,
 commit, ROOT README edit or system installation was performed.
+
+## T005: encoder scenario tests (RED stage, implementation not supplied)
+
+Scope: authored Robot_v2/Tests/test_encoder.c, a test-only observation adapter header and an
+explicit missing-adapter source; integrated twelve encoder cases in Robot_v2/Tests/CMakeLists.txt.
+No production source/header, ioc or CubeIDE configuration was created or changed by this task.
+
+At task start, the user already had uncommitted changes to Core/Inc/main.h, Core/Src/main.c,
+Core/Src/stm32f4xx_hal_msp.c and Robot_v2.ioc. They were preserved, not reset or rewritten.
+No T006 completion or physical encoder result is inferred from their presence.
+Protected source/configuration SHA256 at T005 start:
+B4199C0A523656312D67A112100058A0D0E92DD75056288763565728E36E574B.
+The earlier EE7560... hash belongs to the older T001 baseline; it is not asserted as today's
+source state. Compare T005 before/after to verify preservation of existing edits.
+
+| Scenario | Literal requirements covered |
+|----------|------------------------------|
+| boot_zero | Initial flags/zero relative position; first raw sample is a baseline, not traveled distance |
+| signed_wheels | Independent signs/positions and reset of one wheel without changing the other |
+| wrap16 | Forward/reverse crossing65535/0 with signed3/-3 counts |
+| wrap32 | Forward/reverse crossingUINT32_MAX/0 without narrowing to int16 |
+| half_range | Exactly32768 /2147483648 delta is ambiguous, continuity invalid, position preserved |
+| position_limits | ExactINT64_MAX/MIN allowed, next step rejected without overflow or position jump |
+| gap_continuity |20ms accepted,21ms invalid; continuity stays invalid until explicit init |
+| stale_boundary |100ms age fresh,101ms stale, including unsigned timestamp wrap |
+| tick_wrap |10ms sampling interval spanning UINT32 wrap is not a giant gap |
+| capture_failure | Failed capture invalidates only its wheel, independent wheel remains valid |
+| unverified | Unverified/missing hardware or unproven rate bound does not produce valid position |
+| rate_and_zero |100000 counts/s boundary accepted, excess rejected; zero delta conveys no cable/standstill guarantee |
+
+Tests use only fixed expectations, not a copied/reference encoder algorithm. The test adapter
+is separate from the yet-to-be-designed production API. Missing-adapter helper functions are
+explicit no-ops with availability=false; the executable refuses to run scenario bodies through
+them. T007 must connect the real encoder implementation, not replace these no-ops with a
+second test-only algorithm. No false-positive stub pass is possible via the default adapter.
+
+Build: bundled CMake4.3.1 --build Robot_v2/Tests/build --config Debug from Git root, using
+MSVC19.44 with /W4 /WX and C11. Exit0; encoder test source and missing adapter compile/link.
+CTest: bundled ctest --test-dir Robot_v2/Tests/build -C Debug --output-on-failure returned
+nonzero: harness_smoke1 passed, encoder12 failed. Every failure reported
+"T007 encoder implementation adapter missing: intentional RED stage, not a passing encoder test."
+This proves compile/discovery and an honest absent-implementation state, not executed algorithm
+correctness. The full suite is intentionally NOT green. No WILL_FAIL, DISABLED or skip override.
+Local ignored LastTest.log / LastTestsFailed.log capture the run; future runs may replace them.
+
+T005 completion means test authorship/build/RED verification only. T007 implementation, T009
+passing encoder suite, T010 hardware verification and all physical acceptance remain open.
+Checklist remained read-only16/16; no firmware rebuild, flash, motor operation or commit was performed. The native host build above was run.
+
+T005 final preservation check passed: source/config aggregate remained B4199C0A523656312D67A112100058A0D0E92DD75056288763565728E36E574B, matching this task start including the pre-existing user edits. Full-tree git diff --check reports whitespace in the pre-existing CubeMX/ioc changes; those files were not normalized or edited. The T005-owned-file diff/whitespace check passes.
