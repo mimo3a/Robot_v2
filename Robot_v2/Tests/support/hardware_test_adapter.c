@@ -132,7 +132,9 @@ _Noreturn void robot_hw_port_halt(void)
     abort();
 }
 
-void robot_hw_port_wdg_refresh(void) { /* no-op: IWDG not present in host tests */ }
+/* There is no IWDG (independent watchdog) on the host. Count the refresh instead,
+ * so tests can check when the real firmware would feed the watchdog. */
+void robot_hw_port_wdg_refresh(void) { ++active->wdg_refresh_count; }
 
 bool hardware_test_adapter_available(void) { return true; }
 

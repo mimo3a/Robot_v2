@@ -32,7 +32,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T020 | COMPLETE: lease/link/fatal transitions implemented and tested | Host 74/74 PASS including 8 previously RED control_stop cases |
 | T021 | COMPLETE: IWDG parameters validated | LSI analysis documented in review.md; prescaler=32/reload=79 accepted |
 | T022 | COMPLETE: IWDG implemented and confirmed feeding on board | CubeMX-generated MX_IWDG_Init after regeneration; USBH_Thread overflow fixed (512 words); LD4 blinks, no resets; timeout measurement open (T024) |
-| T023–T049 | OPEN | No completion inferred |
+| T023 | OPEN: preparation done 2026-12-13, board measurement pending (T024) | Fault-injection image (builder profile fi) with PE7 marker, 5 scenarios + G0 staging fault; host fault_inject 10/10, suite 87/87 PASS; normal/G0 images contain no fault-injection symbols |
+| T024–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1067,6 +1068,41 @@ unchanged after the captures. Debugger "Suspend watchdog counters while halted" 
   Optional final check: about 0 V on EN with module logic power on, before Resume.
 - Tools/sal_t016.py now reports these start-up windows separately and excludes them
   from the overlap and EN-pair checks; the earlier Session 11/12 results are unchanged.
+
+## T023: fault-injection test image (preparation) 2026-12-13
+
+Why the previous draft was replaced: it skipped one IWDG refresh. The control cycle is
+10 ms and the IWDG (prescaler 32, reload 79) needs at least about 54 ms without a
+refresh, so the next normal refresh always came in time: no reset was possible.
+
+What exists now:
+- Tests/target/robot_fault_injection.{h,c}: scenarios 1 healthy DISABLED (5 s, must
+  not reset), 2 motor-task freeze, 3 IRQ-off hang, 4 missing refresh (feeding stops for
+  good), 5 detected fatal fault. 2-5 start while the G0 probe drives (EN High).
+  Marker PE7 rises right after the last refresh (2-4) or right before the fatal call (5).
+  The G0 probe staging fault (run_fault=1) also raises PE7 after the left commit.
+- Tests/target/robot_fault_injection_stm32.c: PE7 output, task freeze (osDelay loop),
+  IRQ-off spin. PE0 was not used: the Discovery accelerometer interrupt drives it.
+- main.c (USER CODE, ROBOT_FAULT_INJECT=1 only): robot_fault_inject_cycle_end()
+  replaces robot_hw_wdg_refresh(). Normal path unchanged.
+- Host: Tests/test_fault_injection.c, 10 cases (label fault_inject). They check the
+  order refresh -> PE7 -> hang, no refresh after the trigger, EN = 15 when the hang
+  starts, and that after a detected or staging fault only the EN inhibit and the halt
+  follow (no further timer commit, no enable). The fake port now counts watchdog
+  refreshes; test_control_faults.c checks the count (fed in DISABLED/BRAKE, not after
+  fatal). Host suite 87/87 PASS (MSVC, /W4 /WX).
+- Builder profile fi: Tests/build/g0-pair-probe/fi/Robot_v2_FAULT_INJECT.elf, manifest
+  PASS, SHA256 53f619c29104b3b7431f561f6b11ccecd8e1577957d0ab2b6071345916448496.
+  Exclusion checks: normal image has no g0/fault-injection symbol, G0 image has no
+  fault-injection symbol. Rebuilt in the same run: normal 9fe0cc34..., G0 48585b90...
+  (the G0 file measured in T016, 9ad3a738..., was overwritten by this rebuild).
+  Stack use of the new functions <= 16 bytes each (-fstack-usage).
+- Launch "Robot_v2 Fault Inject" (copy of the G0 Probe launch, program path changed).
+  Board procedure: Tests/target/FAULT_INJECTION.md. No .cproject configuration added.
+
+Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
+(<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
+32/79 stays a candidate until those measurements.
 
 ## T017: host state/adapter suite verification
 

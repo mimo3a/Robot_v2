@@ -1,4 +1,11 @@
-"""Compile normal/G0 images with installed CubeIDE tools; never flash a board."""
+"""Compile normal, G0 and fault-injection images with installed CubeIDE tools.
+
+Never flashes a board. Profiles:
+- normal: the normal firmware, no test code at all.
+- g0: G0 pair probe (ROBOT_G0_PAIR_PROBE=1).
+- fi: fault injection for T023/T024 (ROBOT_G0_PAIR_PROBE=1 and ROBOT_FAULT_INJECT=1).
+Each image is checked so that test symbols never leak into an image without them.
+"""
 from pathlib import Path
 import argparse
 import hashlib
@@ -59,12 +66,18 @@ def build(profile, tools):
             sources.add(existing[0])
         for name in ('robot_control', 'robot_hardware', 'robot_hw_stm32', 'robot_encoder'):
             sources.add(ROOT / f'Core/Src/{name}.c')
-        if profile == 'g0':
+        probe = profile in {'g0', 'fi'}
+        fault_inject = profile == 'fi'
+        if probe:
             sources.add(ROOT / 'Tests/target/robot_g0_pair_probe.c')
+        if fault_inject:
+            sources.add(ROOT / 'Tests/target/robot_fault_injection.c')
+            sources.add(ROOT / 'Tests/target/robot_fault_injection_stm32.c')
         machine = ['-mcpu=cortex-m4', '-mthumb', '-mfpu=fpv4-sp-d16', '-mfloat-abi=hard']
         flags = machine + ['-g3', '-O0', '-ffunction-sections', '-fdata-sections',
                            '-DDEBUG', '-DUSE_HAL_DRIVER', '-DSTM32F407xx',
-                           '-DROBOT_G0_PAIR_PROBE=' + ('1' if profile == 'g0' else '0')]
+                           '-DROBOT_G0_PAIR_PROBE=' + ('1' if probe else '0'),
+                           '-DROBOT_FAULT_INJECT=' + ('1' if fault_inject else '0')]
         flags += ['-I' + str(ROOT / p) for p in INCLUDES]
         objects = []
         print(f'{profile}: compiling {len(sources)} sources', flush=True)
@@ -75,13 +88,15 @@ def build(profile, tools):
             if source.suffix == '.c':
                 options = ['-std=gnu11', '-Wall', '-fstack-usage']
                 if source.name in {'main.c', 'robot_control.c', 'robot_hardware.c',
-                                   'robot_hw_stm32.c', 'robot_encoder.c', 'robot_g0_pair_probe.c'}:
+                                   'robot_hw_stm32.c', 'robot_encoder.c', 'robot_g0_pair_probe.c',
+                                   'robot_fault_injection.c', 'robot_fault_injection_stm32.c'}:
                     options += ['-Wextra', '-Werror']
             run([compiler, *flags, *options, '-c', source, '-o', obj])
             objects.append(obj)
         response = output / 'objects.rsp'
         response.write_text('\n'.join('"' + p.as_posix() + '"' for p in objects), encoding='utf-8')
-        elf = output / ('Robot_v2_G0_PAIR_PROBE.elf' if profile == 'g0' else 'Robot_v2_NORMAL.elf')
+        elf = output / {'normal': 'Robot_v2_NORMAL.elf', 'g0': 'Robot_v2_G0_PAIR_PROBE.elf',
+                        'fi': 'Robot_v2_FAULT_INJECT.elf'}[profile]
         run([compiler, *machine, '-o', elf, '@' + str(response),
              '-T' + str(ROOT / 'STM32F407VGTX_FLASH.ld'), '--specs=nosys.specs',
              '--specs=nano.specs', '-Wl,--gc-sections', '-Wl,-Map=' + str(output / 'image.map'),
@@ -91,14 +106,22 @@ def build(profile, tools):
         has_diagnostic = ' robotHwCommitDiagnostic' in symbols
         if not has_diagnostic:
             raise RuntimeError('Commit failure diagnostic missing from linked image')
-        if profile == 'g0' and not has_probe:
+        has_fault_inject = (' faultInjectProbe' in symbols
+                            and ' robot_fault_inject_cycle_end' in symbols)
+        fault_inject_names = ('faultInjectProbe', 'robot_fault_inject_', 'robot_fi_port_')
+        if probe and not has_probe:
             raise RuntimeError('G0 symbols missing from test image')
+        if fault_inject and not has_fault_inject:
+            raise RuntimeError('Fault-injection symbols missing from test image')
         if profile == 'normal' and ('g0Probe' in symbols or 'robot_g0_probe_' in symbols):
             raise RuntimeError('Test symbols leaked into normal image')
+        if not fault_inject and any(name in symbols for name in fault_inject_names):
+            raise RuntimeError('Fault-injection symbols leaked into ' + profile + ' image')
         size = run([tools / 'arm-none-eabi-size.exe', elf])
         manifest.update(status='PASS', elf=str(elf), elf_sha256=sha(elf), size=size,
                         compiler=run([compiler, '--version']).splitlines()[0],
                         probe_symbols_present=has_probe,
+                        fault_inject_symbols_present=has_fault_inject,
                         commit_diagnostic_present=has_diagnostic,
                         ioc_sha256=sha(ROOT / 'Robot_v2.ioc'),
                         sources={str(p.relative_to(ROOT)): sha(p) for p in sorted(sources)},
@@ -115,7 +138,8 @@ def build(profile, tools):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--profile', choices=['normal', 'g0', 'both'], default='both')
+    # 'both' keeps its old meaning (normal and g0); 'all' adds the fault-injection image.
+    parser.add_argument('--profile', choices=['normal', 'g0', 'fi', 'both', 'all'], default='all')
     parser.add_argument('--toolchain-bin', type=Path)
     args = parser.parse_args()
     tools = args.toolchain_bin
@@ -125,5 +149,6 @@ if __name__ == '__main__':
         if not matches:
             parser.error('Supply --toolchain-bin with the installed CubeIDE GCC bin directory')
         tools = matches[-1]
-    for profile in (['normal', 'g0'] if args.profile == 'both' else [args.profile]):
+    groups = {'both': ['normal', 'g0'], 'all': ['normal', 'g0', 'fi']}
+    for profile in groups.get(args.profile, [args.profile]):
         build(profile, tools.resolve())

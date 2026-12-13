@@ -1,4 +1,7 @@
 #include "robot_g0_pair_probe.h"
+#if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
+#include "robot_fault_injection.h"
+#endif
 
 /* G0 ONLY: motor power must be physically removed. Never a powered motor test.
  * No auto-arm, no UART endpoint, no arbitrary duty input, no infinite repetition.
@@ -39,6 +42,11 @@ static void finish(uint32_t state)
 void robot_g0_probe_after_commit(RobotWheel wheel)
 {
     if (fault_after_commit && wheel == ROBOT_WHEEL_LEFT) {
+#if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
+        /* Fault-injection image only: raise the PE7 marker at the fault moment,
+         * so the analyzer shows that the right timer commit never follows. */
+        robot_fault_inject_mark_origin();
+#endif
         robot_hw_fatal_disable(ROBOT_FAULT_CPU_FAULT);
     }
 }

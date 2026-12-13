@@ -97,6 +97,28 @@
   Rebuild the G0 probe ELF after the 2026-12-13 IWDG and USBH stack changes before
   any new board capture.
 
+  T023 progress 2026-12-13 (preparation done; board measurement open, so the checkbox
+  stays open until the owner decides):
+  - Marker pin: PE7, not an LED on GPIOD and not PE0. PE0 is driven by the Discovery
+    accelerometer interrupt output; PE7 is free and keeps the marker off the EN port.
+  - Robot_v2/Tests/target/robot_fault_injection.c rewritten. The old draft skipped ONE
+    refresh, which can never trigger the IWDG (cycle 10 ms, timeout >= about 54 ms).
+    Scenarios now: 1 healthy DISABLED (5 s, must not reset), 2 task freeze, 3 IRQ-off,
+    4 missing refresh (feeding stops for good), 5 detected fatal fault while driving.
+    Hang scenarios start while the G0 probe drives (EN High); PE7 rises right after the
+    last refresh, or right before the fatal call. Fault-during-staging uses the G0
+    probe run_fault=1, which now also raises PE7 after the left commit.
+  - STM32 port: Robot_v2/Tests/target/robot_fault_injection_stm32.c. main.c calls
+    robot_fault_inject_cycle_end() instead of robot_hw_wdg_refresh() in this image only.
+  - Host: Robot_v2/Tests/test_fault_injection.c, 10 cases (label fault_inject); the
+    fake port now counts real watchdog refreshes and test_control_faults.c checks them.
+    Host suite 87/87 PASS.
+  - Test configuration: builder profile `fi` (Robot_v2/Tests/target/build_g0_pair_probe.py)
+    and launch "Robot_v2 Fault Inject" instead of a new .cproject configuration (the
+    .cproject was not changed). Normal and G0 images are checked to contain no
+    fault-injection symbol. fi image PASS.
+  - Board procedure: Robot_v2/Tests/target/FAULT_INJECTION.md. Measurement is T024.
+
 - [ ] T024 [US3] Выполнить host fault suite и доступные G0 fatal probes; при реализованном D-WDG — отдельные reset/hang проверки; записать время до EN low, reset reason, отличие detected-fault и hang-recovery границ, либо blocker в Robot_v2/specs/001-safe-motor-control/validation.md.
 - [ ] T025 [US3] Принять software checkpoint в Robot_v2/specs/001-safe-motor-control/validation.md: прежние fault/lease тесты должны пройти до MOVE integration; D-WDG уже утверждён, но реализация/измерения остаются открытым gate для заявлений о полном hang recovery, а не поводом блокировать независимые parser/host задачи или отметить IWDG выполненным.
 

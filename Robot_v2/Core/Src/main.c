@@ -923,7 +923,9 @@ void StartMotorTask(void *argument)
 #endif
 
 #if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
-        if (robot_fault_inject_poll()) robot_hw_wdg_refresh();
+        /* Fault-injection test image only. It feeds the watchdog like a healthy
+         * cycle unless the armed scenario stops feeding or hangs the task. */
+        robot_fault_inject_cycle_end();
 #else
         robot_hw_wdg_refresh(); /* End of healthy cycle: feed IWDG after full iteration. */
 #endif

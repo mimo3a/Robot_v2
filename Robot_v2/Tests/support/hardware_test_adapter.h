@@ -52,6 +52,10 @@ typedef struct {
     RobotWheel pending_wheel;
     bool missing_uif;
     bool update_applied;
+    /* Counts calls that reached the watchdog port. robot_hw_wdg_refresh() skips the
+     * port after a fatal fault, so this shows whether the IWDG (independent
+     * watchdog) would really have been refreshed. */
+    uint32_t wdg_refresh_count;
 } HardwareTestRig;
 
 /* Host-only boundary. Future adapter must invoke real robot_hw_* code and

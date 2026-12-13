@@ -50,16 +50,16 @@ target_include_directories(g0_probe_tests PRIVATE support target ../Core/Inc)
 target_compile_definitions(g0_probe_tests PRIVATE ROBOT_G0_PAIR_PROBE=1)
 target_link_libraries(g0_probe_tests PRIVATE fake_robot_hw)
 
-add_library(fault_injection_check OBJECT target/robot_fault_injection.c)
-target_compile_definitions(fault_injection_check PRIVATE ROBOT_FAULT_INJECT=1)
-target_include_directories(fault_injection_check PRIVATE target ../Core/Inc)
-if(MSVC)
-    target_compile_options(fault_injection_check PRIVATE /W4 /WX)
-else()
-    target_compile_options(fault_injection_check PRIVATE -Wall -Wextra -Wpedantic -Werror)
-endif()
+# Fault-injection test image (T023): real module, real G0 probe and real
+# robot_hardware.c on the fake port. Both test macros are on, as in that image.
+add_executable(fault_injection_tests test_fault_injection.c target/robot_fault_injection.c
+    target/robot_g0_pair_probe.c support/hardware_test_adapter.c ../Core/Src/robot_hardware.c)
+target_include_directories(fault_injection_tests PRIVATE support target ../Core/Inc)
+target_compile_definitions(fault_injection_tests PRIVATE ROBOT_G0_PAIR_PROBE=1 ROBOT_FAULT_INJECT=1)
+target_link_libraries(fault_injection_tests PRIVATE fake_robot_hw)
 
-foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests g0_probe_tests)
+foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests g0_probe_tests
+               fault_injection_tests)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
     else()
@@ -89,6 +89,13 @@ add_test(NAME harness_smoke COMMAND harness_smoke)
 foreach(case unarmed sequence abort timeout tick_wrap fault)
     add_test(NAME g0_probe_${case} COMMAND g0_probe_tests ${case})
     set_tests_properties(g0_probe_${case} PROPERTIES LABELS "g0_probe")
+endforeach()
+
+foreach(case unarmed_feeds_every_cycle bad_scenario_fails_safe healthy_disabled
+             healthy_needs_disabled hang_needs_drive task_freeze irq_off missing_refresh
+             detected_fatal staging_fault_marks_origin)
+    add_test(NAME fault_inject_${case} COMMAND fault_injection_tests ${case})
+    set_tests_properties(fault_inject_${case} PROPERTIES LABELS "fault_inject")
 endforeach()
 
 foreach(case pending_is_not_applied trace_oracle_boundaries brake_entry brake_exit

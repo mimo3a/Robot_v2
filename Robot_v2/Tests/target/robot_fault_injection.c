@@ -1,66 +1,140 @@
 #include "robot_fault_injection.h"
+#include "robot_g0_pair_probe.h"
 
-/* G0 ONLY: ROBOT_FAULT_INJECT=1 required. Never in normal Debug/Release build.
- * Scenarios are armed via debugger by setting faultInjectProbe.arm = ROBOT_FI_ARM_KEY
- * and faultInjectProbe.scenario before releasing the CPU. Logic analyzer must be
- * connected to PD0-PD3 (EN lines) and armed before releasing.
+/* TEST IMAGE ONLY (ROBOT_FAULT_INJECT=1). Never part of the normal firmware.
+ * See robot_fault_injection.h for the scenarios and how to run them.
  *
- * SKIP_REFRESH scenario: the MCU will IWDG-reset if one refresh is missed and LSI is
- * slow enough that the timeout fires before the next normal refresh. With prescaler=32
- * and reload=79, worst-case timeout is 150.59 ms (LSI=17 kHz). Set a logic analyzer
- * trigger on falling edge of any EN pin and measure from the last rising edge of the
- * WDG-refresh GPIO probe point (or from normal cycle completion) to the EN falling edge.
- * Result must be <= 200 ms for FR-015 compliance.
+ * Why the old draft was replaced: it skipped ONE watchdog refresh. A control cycle
+ * is 10 ms, but the IWDG (independent watchdog) needs at least about 54 ms without
+ * a refresh before it resets the MCU (prescaler 32, reload 79, fastest LSI clock).
+ * So the next normal refresh always came in time and no reset could happen.
+ * Now every hang scenario stops feeding the watchdog for good.
  */
 
 volatile RobotFaultInjectProbe faultInjectProbe;
-static uint32_t s_cycles;
-static bool s_skipped;
+static uint32_t started_cycle;
+static bool marker_ready;
 
-bool robot_fault_inject_poll(void)
+static void feed_watchdog(void)
 {
-    if (faultInjectProbe.state == ROBOT_FI_IDLE) {
-        if (faultInjectProbe.arm != ROBOT_FI_ARM_KEY) return true;
-        s_cycles = 0;
-        s_skipped = false;
-        RobotFaultInjectState sc = (RobotFaultInjectState)faultInjectProbe.scenario;
-        if (sc != ROBOT_FI_NORMAL_REFRESH && sc != ROBOT_FI_SKIP_REFRESH) {
-            faultInjectProbe.state = ROBOT_FI_FAILED;
-            return true;
-        }
-        faultInjectProbe.state = sc;
-        faultInjectProbe.cycle = 0;
-        return true;
+    robot_hw_wdg_refresh();
+    ++faultInjectProbe.refresh_count;
+}
+
+static void set_marker(bool high)
+{
+    robot_fi_port_marker(high);
+    if (high) faultInjectProbe.origin_marked = 1U;
+}
+
+void robot_fault_inject_mark_origin(void)
+{
+    set_marker(true);
+}
+
+static void finish(uint32_t state)
+{
+    faultInjectProbe.state = state;
+    faultInjectProbe.arm = 0U;
+}
+
+/* True while the G0 probe has both wheels in a drive step, so EN pins are High.
+ * Step 1 of the probe is "both forward 20 %". */
+static bool probe_drives_outputs(void)
+{
+    return g0Probe.state == ROBOT_G0_RUNNING && g0Probe.step >= 1U;
+}
+
+static bool probe_has_stopped(void)
+{
+    return g0Probe.state != ROBOT_G0_WAIT && g0Probe.state != ROBOT_G0_RUNNING;
+}
+
+/* Start the selected hang or fault. The order matters: for the hang scenarios this
+ * cycle is the last healthy one, so feed the watchdog first and raise PE7 right
+ * after it. Then the time from PE7 rising to EN Low is the full FR-015 interval. */
+static void trigger(uint32_t scenario)
+{
+    switch (scenario) {
+    case ROBOT_FI_SCENARIO_TASK_FREEZE:
+        feed_watchdog();
+        faultInjectProbe.state = ROBOT_FI_TRIGGERED;
+        set_marker(true);
+        robot_fi_port_freeze_task();
+    case ROBOT_FI_SCENARIO_IRQ_OFF:
+        feed_watchdog();
+        faultInjectProbe.state = ROBOT_FI_TRIGGERED;
+        set_marker(true);
+        robot_fi_port_hang_irq_off();
+    case ROBOT_FI_SCENARIO_MISSING_REFRESH:
+        feed_watchdog();
+        faultInjectProbe.state = ROBOT_FI_NO_REFRESH;
+        set_marker(true);
+        return;
+    case ROBOT_FI_SCENARIO_DETECTED_FATAL:
+    default:
+        /* No refresh here: the fatal path latches the fault and stops feeding. */
+        faultInjectProbe.state = ROBOT_FI_TRIGGERED;
+        set_marker(true);
+        robot_hw_fatal_disable(ROBOT_FAULT_CPU_FAULT);
     }
+}
 
-    if (faultInjectProbe.state == ROBOT_FI_DONE
-        || faultInjectProbe.state == ROBOT_FI_FAILED) return true;
+void robot_fault_inject_cycle_end(void)
+{
+    uint32_t scenario;
 
-    ++s_cycles;
+    if (!marker_ready) {
+        robot_fi_port_marker(false); /* Known Low level before any scenario. */
+        marker_ready = true;
+    }
     ++faultInjectProbe.cycle;
 
     switch (faultInjectProbe.state) {
-    case ROBOT_FI_NORMAL_REFRESH:
-        /* Call robot_hw_wdg_refresh() every cycle; confirms normal healthy-cycle path. */
-        if (s_cycles >= 10U) faultInjectProbe.state = ROBOT_FI_DONE;
-        return true;
-
-    case ROBOT_FI_SKIP_REFRESH:
-        if (!s_skipped) {
-            /* Skip exactly one refresh. If IWDG fires, MCU resets; this branch is
-             * never reached again. The logic analyzer captures EN going Low.
-             * If IWDG does NOT fire (unlikely: LSI very fast), scenario completes.
-             */
-            s_skipped = true;
-            return false; /* Caller skips robot_hw_wdg_refresh() this cycle. */
+    case ROBOT_FI_IDLE:
+        if (faultInjectProbe.arm != ROBOT_FI_ARM_KEY) break;
+        scenario = faultInjectProbe.scenario;
+        started_cycle = faultInjectProbe.cycle;
+        if (scenario == ROBOT_FI_SCENARIO_HEALTHY_DISABLED) {
+            faultInjectProbe.state = ROBOT_FI_HEALTHY_RUNNING;
+            set_marker(true);
+        } else if (scenario > ROBOT_FI_SCENARIO_HEALTHY_DISABLED
+                   && scenario < ROBOT_FI_SCENARIO_COUNT) {
+            faultInjectProbe.state = ROBOT_FI_WAIT_DRIVE;
+        } else {
+            finish(ROBOT_FI_FAILED); /* Unknown scenario number: do nothing risky. */
         }
-        /* Reached here: IWDG did not fire within one cycle (LSI very fast corner case).
-         * Resume normal refresh and report done. */
-        faultInjectProbe.state = ROBOT_FI_DONE;
-        return true;
+        break;
+
+    case ROBOT_FI_HEALTHY_RUNNING:
+        if (g0Probe.state != ROBOT_G0_WAIT) {
+            /* The outputs did not stay DISABLED, so this is not the healthy test. */
+            robot_fi_port_marker(false);
+            finish(ROBOT_FI_FAILED);
+            break;
+        }
+        if (faultInjectProbe.cycle - started_cycle >= ROBOT_FI_HEALTHY_CYCLES) {
+            robot_fi_port_marker(false);
+            finish(ROBOT_FI_DONE);
+        }
+        break;
+
+    case ROBOT_FI_WAIT_DRIVE:
+        if (probe_drives_outputs()) {
+            trigger(faultInjectProbe.scenario);
+            return; /* trigger() fed the watchdog if the scenario allows it. */
+        }
+        if (probe_has_stopped()
+            || faultInjectProbe.cycle - started_cycle >= ROBOT_FI_WAIT_DRIVE_CYCLES) {
+            finish(ROBOT_FI_FAILED); /* The G0 probe was not armed or ended early. */
+        }
+        break;
+
+    case ROBOT_FI_NO_REFRESH:
+        return; /* Control still runs, but the watchdog is never fed again. */
 
     default:
-        faultInjectProbe.state = ROBOT_FI_FAILED;
-        return true;
+        break; /* DONE, FAILED: behave like the normal firmware. */
     }
+    feed_watchdog();
 }

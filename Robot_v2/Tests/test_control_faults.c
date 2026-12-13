@@ -133,7 +133,8 @@ static int wdg_refresh_no_fault(void)
     control_test_init(&r);
     CHECK(control_test_ready(&r) == ROBOT_CONTROL_ACCEPTED);
     CHECK(r.control.state == ROBOT_CONTROL_READY_DISABLED);
-    robot_hw_wdg_refresh(); /* No-op port stub; must not assert or latch fatal. */
+    robot_hw_wdg_refresh(); /* Healthy DISABLED cycle: the watchdog must be fed. */
+    CHECK(r.hardware.wdg_refresh_count == 1U);
     CHECK(!robot_hw_fault_latched());
     CHECK(r.control.state == ROBOT_CONTROL_READY_DISABLED);
     return 0;
@@ -148,6 +149,7 @@ static int wdg_no_refresh_after_fatal(void)
     hardware_test_trigger_fatal(&r.hardware);
     CHECK(robot_hw_fault_latched()); /* Fatal latch confirmed. */
     robot_hw_wdg_refresh(); /* Must check latch and skip port call. */
+    CHECK(r.hardware.wdg_refresh_count == 0U); /* No feed after a fatal fault. */
     CHECK(robot_hw_fault_latched()); /* Latch must not be cleared by refresh. */
     return 0;
 }
@@ -163,6 +165,7 @@ static int wdg_refresh_in_brake(void)
     CHECK(control_test_cycle(&r, &b) == ROBOT_CONTROL_ACCEPTED);
     CHECK(r.control.state == ROBOT_CONTROL_BRAKE);
     robot_hw_wdg_refresh(); /* BRAKE is healthy; refresh must succeed. */
+    CHECK(r.hardware.wdg_refresh_count == 1U);
     CHECK(!robot_hw_fault_latched());
     CHECK(r.control.state == ROBOT_CONTROL_BRAKE);
     return 0;
