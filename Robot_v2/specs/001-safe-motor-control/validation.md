@@ -34,7 +34,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T022 | COMPLETE: IWDG implemented and confirmed feeding on board | CubeMX-generated MX_IWDG_Init after regeneration; USBH_Thread overflow fixed (512 words); LD4 blinks, no resets; timeout measurement open (T024) |
 | T023 | COMPLETE (closed by owner 2026-12-13): fault-injection image prepared; board results under T024 | Fault-injection image (builder profile fi) with PE7 marker, 5 scenarios + G0 staging fault; host fault_inject 10/10, suite 87/87 PASS; normal/G0 images contain no fault-injection symbols |
 | T024 | COMPLETE (closed by owner 2026-12-13): G0 fault-injection board runs recorded | Hang (freeze, IRQ-off, missing refresh): MCU reset 80.1-80.2 ms and EN driven Low <= 82.7 ms after the last healthy cycle (limit 200 ms); detected fatal: EN Low 0.5 us after the marker, PWM untouched (limit 100 ms); staging fault: no right PWM or EN after the marker; healthy DISABLED 5.000 s without reset. Reset reason confirmed IWDG (RCC CSR IWDGRSTF=1 after clearing). One board, room temperature; LSI min/max not measured |
-| T025–T049 | OPEN | No completion inferred |
+| T025 | COMPLETE (closed by owner 2026-12-13): phase 4 software checkpoint | Clean host build 87/87 PASS at 267cc80; normal/G0/fault-injection images rebuilt PASS with identical SHA256; see section T025 |
+| T026–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1104,6 +1105,41 @@ What exists now:
 Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
 (<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
 32/79 stays a candidate until those measurements.
+
+## T025: phase 4 software checkpoint 2026-12-13
+
+Source: commit 267cc80 (working tree clean before the run).
+
+Host tests, clean build (new build folder, MSVC Visual Studio 17 2022 x64, /W4 /WX):
+87/87 PASS.
+
+| Label | Tests | Covers |
+|-------|-------|--------|
+| control_fault | 10/10 | lease 500 ms expiry, BRAKE survives expiry and link loss, link loss from DRIVE, tick wrap, fault check on tick, re-init, watchdog fed in DISABLED/BRAKE and not after fatal |
+| control_stop | 17/17 | STOP before/after MOVE, persistent BRAKE, priorities fatal > stop > expiry, invalid input keeps state, latched fault rejected |
+| hw_brake | 30/30 | staged pair update, fatal before enable / between commits, stage overrun disables, UIF (timer update flag) deadlines |
+| fault_inject | 10/10 | T023 scenarios: order refresh -> PE7 -> hang, no refresh after trigger, detected and staging fault stop before the next commit |
+| g0_probe | 6/6 | G0 stimulus sequence, abort, timeout, fault |
+| encoder | 13/13 | encoder arithmetic (unchanged area, regression only) |
+| harness_smoke | 1/1 | test harness |
+
+ARM images (CubeIDE GCC 13.3.1, Tests/target/build_g0_pair_probe.py --profile all):
+normal 9fe0cc34..., G0 48585b90..., fault-injection 53f619c2... - all PASS and byte-identical
+to the T023 build, so the board runs in T024 used exactly this source. Symbol checks:
+no test code in the normal image, no fault-injection code in the G0 image.
+
+Phase 4 evidence summary:
+- Detected fatal fault -> all EN Low: host tests and board (0.5 us, one run).
+- Lost control progress -> IWDG reset -> EN Low: board 80.1-80.2 ms (driver sees Low at
+  reset via 26 kOhm pull-downs), restarted firmware drives EN Low by 82.7 ms; limit 200 ms.
+- Emergency inhibit does not wait for TIM1/TIM3: host trace and board (PWM kept running).
+- Watchdog fed only at the end of a healthy cycle, never after fatal: host + board
+  (healthy DISABLED 5 s, 1880 refreshes, no reset). Reset reason IWDG confirmed.
+
+Still open (do not claim): 20-run statistics (SC-002, SC-009), LSI worst case on the
+board (only the T021 calculation), other boards/temperature, powered load, a fresh
+headless CubeIDE project build. These do not block the independent parser/host work of
+phase 5 (T026-T032). MOVE dispatch (T033) still requires T029-T032 first.
 
 ## T024: G0 fault-injection board runs 2026-12-13
 

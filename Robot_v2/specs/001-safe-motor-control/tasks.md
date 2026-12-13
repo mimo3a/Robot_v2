@@ -127,7 +127,7 @@
   the T021 calculation, no powered-load run.
 
 - [X] T024 [US3] Выполнить host fault suite и доступные G0 fatal probes; при реализованном D-WDG — отдельные reset/hang проверки; записать время до EN low, reset reason, отличие detected-fault и hang-recovery границ, либо blocker в Robot_v2/specs/001-safe-motor-control/validation.md.
-- [ ] T025 [US3] Принять software checkpoint в Robot_v2/specs/001-safe-motor-control/validation.md: прежние fault/lease тесты должны пройти до MOVE integration; D-WDG уже утверждён, но реализация/измерения остаются открытым gate для заявлений о полном hang recovery, а не поводом блокировать независимые parser/host задачи или отметить IWDG выполненным.
+- [X] T025 [US3] Принять software checkpoint в Robot_v2/specs/001-safe-motor-control/validation.md: прежние fault/lease тесты должны пройти до MOVE integration; D-WDG уже утверждён, но реализация/измерения остаются открытым gate для заявлений о полном hang recovery, а не поводом блокировать независимые parser/host задачи или отметить IWDG выполненным.
 
 ## Фаза 5 — Неблокирующий интерфейс и парные команды (US2, P2)
 
