@@ -3,6 +3,8 @@
 This guide includes future feature validation. T007/T008 implement the portable encoder module, checked dual encoder start,10ms nominal sampling and a paired debugger snapshot. T009 passed14/14 host tests and a full Debug rebuild of current generated sources without warning/error diagnostics; no fresh CubeMX generation was performed (regeneration-survival remains T042). T010 is complete by user-confirmed manual checks without motor power: approximately +1322 left/-1320 right raw counts per forward revolution, reverse directions and simultaneous independent counting. Maximum-rate bounds and powered acceptance remain unverified. Robot_v2/Tools/motor_bench.py and production motor/protocol implementations remain planned. See validation.md and Robot_v2/Tests/README.md for current evidence.
 Use the feature branch 001-safe-motor-control. Motor power stays disconnected until the applicable approved electrical gate; section 3 is the existing full G2, not approval for a new limited G1.
 
+T015 implements STOP/readiness and connects disabled-only initialization from main. Production stays INIT_DISABLED until protection/link readiness is complete; no automatic STOP/MOVE is sent. Host suite:38 PASS (9 control +15 hardware +13 encoder +smoke),8 later MOVE/link/priority cases explicitly RED,46 total. Four changed target sources compile and scratch main-call linkage passes; fresh headless CubeIDE rebuild was not established. Model traces do not establish physical braking, current/thermal behavior or1ms skew; target and powered checks remain open.
+
 ## 1. Build and host checks
 
 Prerequisites: STM32CubeIDE with the existing STM32F407 project toolchain, C11 host compiler
@@ -34,6 +36,14 @@ Regenerate once from Robot_v2/Robot_v2.ioc and rebuild to confirm TIM2/RNG/UART 
 survive. Review diff: custom generated-file edits only in USER CODE, vendor files unchanged.
 
 ## 2. Non-powered target checks
+
+T016 preparation now has an internal stage-time guard,30 passing hardware and6
+passing G0 probe host cases (full suite59 PASS/8 future-control RED). Physical skew remains UNRUN:
+use [the G0 measurement record](measurements/t016-g0.md) for channels, definitions
+and evidence fields. A separate manually armed G0 ELF is built; use the
+[G0 build/capture guide](../../Tests/target/G0_PAIR_PROBE.md). Normal INIT_DISABLED
+firmware does not generate transitions. Neither image has been flashed by the agent.
+Internal DWT timestamps and host traces cannot close the1ms signal requirement.
 
 Keep motor supply physically removed. Flash the reviewed image using the existing Debug
 launch/IDE. Observe enables on startup/reset and injected startup/CPU/assert faults; they must

@@ -1,5 +1,14 @@
 ﻿# Minimal host harness
 
+Current T016 preparation: native build succeeds;59 tests PASS (9 control,30 hardware,
+13 encoder,1 smoke and6 G0 probe),8 future control scenarios remain explicitly RED,67 total.
+STOP/readiness tests invoke actual robot_control.c and robot_hardware.c with fake
+peripherals. MOVE/link/priority dispatch and physical timing/braking remain unverified.
+T016 adds modeled stage-budget boundaries/preemption/wrap/failure checks. Its
+DWT execution guard does not measure real output skew; T016 stays physically open.
+Separate manually armed analyzer image: [G0 pair probe](target/G0_PAIR_PROBE.md).
+It is never part of normal output behavior and has not been flashed or measured.
+
 Run from Git root `C:/RaspberryPI/Robot_v2` with a native C11 compiler and CMake/CTest:
 
 ```powershell
@@ -11,6 +20,18 @@ ctest --test-dir Robot_v2/Tests/build -C Debug --output-on-failure
 On Windows with Visual Studio Build Tools 2022, add
 `-G "Visual Studio 17 2022" -A x64` to the configure command.
 If CMake/CTest are not on PATH, invoke their installed executables by absolute path.
+
+For an existing T012 cache, reset its missing control adapter once with
+`cmake -S Robot_v2/Tests -B Robot_v2/Tests/build -U ROBOT_CONTROL_TEST_ADAPTER`.
+The T015 adapter supports nine named cases; later MOVE/link/priority cases fail
+at explicit capability guards. It does not emulate those future state transitions.
+
+T014 hardware scope: `ctest --test-dir Robot_v2/Tests/build -C Debug -L hw_brake --output-on-failure`.
+For a pre-T014 cache, reset its old adapter selection once with
+`cmake -S Robot_v2/Tests -B Robot_v2/Tests/build -U ROBOT_HARDWARE_TEST_ADAPTER`.
+The real staging code links to fake register operations; the STM32 register port
+is compiled separately for ARM. Fatal injection runs real inhibit/latch and exits
+the final host halt via longjmp; no firmware test hook is introduced.
 
 The smoke test checks only the harness: fake time rollover, GPIO state and explicit PWM commit. T007 connects the real portable encoder module to the twelve T005 scenarios plus one configuration/capture-age case. All14 tests pass (13 encoder + smoke).
 There is no HAL/FreeRTOS dependency. Fake fields can be set directly by future scenario tests;

@@ -43,6 +43,18 @@ preload/update behavior and real outputs during inhibit/direction transitions.
 
 ## Electrical state contract (conditional on verified conventional module wiring)
 
+Implementation status T014: shared robot_hardware.c plus private robot_hw_stm32.c port
+implement inhibit/zero-commit/enable. Host tests use the same staging code with
+fake peripherals;15 hardware cases pass. The STM32 port forces EGR.UG and requires
+UIF after DSB using bounded polling in the remaining shared1ms stage budget;
+failure inhibits both. The deadline is never restarted per wheel, IRQs stay enabled,
+and fatal inhibit bypasses the wait. UG resets timer phase.
+GPIO/timer initialization and10kHz settings remain unchanged. T015 now calls checked
+hardware init from motorTask and initializes control in INIT_DISABLED, without
+automatic STOP/MOVE or production set_ready. STOP/readiness are host-tested using
+the real control/hardware modules. Minimal fatal latch/inhibit exists, but complete CPU/
+startup/assert hooks remain T019. All physical timing/braking gates still apply.
+
 | Mode | Both enables | RPWM | LPWM |
 |------|--------------|------|------|
 | DISABLED | Low | Low | Low |
@@ -94,6 +106,40 @@ build. PA15/PB3 are configured left inputs with user-reported manual counts; rig
 Pair acceptance is atomic in software; TIM1 and TIM3 output commits need not be simultaneous.
 D-SKEW is approved: physical PWM/EN application skew <=1 ms, verified by real output traces before final acceptance; software register timing or wheel mechanics is not a substitute. Keep preload
 safe-state commit checks; CCR=0 followed immediately by EN is not sufficient evidence.
+
+### T016 implementation boundary and measurement
+
+`robot_hw_apply_pair` copies and validates both requests before normal writes;
+its result represents whole-pair software/hardware-stage success, not a measured
+tL/tR certificate. Session/ticket/sequence atomic acceptance remains the later
+control dispatcher responsibility. Invalid pairs cause no partial normal application.
+
+Inhibit and enable each use a single GPIOD BSRR write covering the requested wheel
+EN pairs. Timer commits remain interruptible and individually checked; fatal
+inhibit is never queued behind a timer pair, timing-source check or stage budget.
+The core now guards each write/commit stage and the pre-enable boundary against
+an internal1000us execution budget. A detected overrun returns COMMIT_FAILED with
+all EN low and requires reinitialization. It cannot undo a late output edge or
+establish the physical1ms requirement, even when a model test passes.
+
+The STM32 guard uses DWT.CYCCNT, checked live during init, without resetting its
+count or enabling SWO/TPIU/pin functions; PB3 remains TIM2. At168MHz the budget is
+168000 cycles. Unsigned subtraction handles one wrap provided a stage is shorter
+than a full counter period (~25.6s). Debugger halts/stopped counters and full-wrap
+stalls are not covered by this guard; independent watchdog/hang acceptance is still
+open. No IRQ mask is added around paired commits, so the guard does not require
+delaying fatal handling for a synchronized update.
+
+Real tL/tR definitions remain FR-016: the first complete new PWM period or
+mode-establishing EN edge, checking applicable inhibit/commit/enable stages.
+For each EN pair use the later edge; constant/no-change stages require justified
+N/A or conservative bounds, not fabricated timestamps. See
+[G0 capture procedure](../measurements/t016-g0.md). No trace has been collected;
+T016 remains open. Normal INIT_DISABLED firmware cannot stimulate these tests.
+A separate ROBOT_G0_PAIR_PROBE=1 image now supplies fixed, manually armed G0 stimuli
+from motorTask, with a test-only first-commit fatal hook. Normal-image symbols are
+checked absent. This is not a production readiness bypass or powered test release;
+the test image has not been flashed/physically assessed. See Tests/target/G0_PAIR_PROBE.md.
 
 G0: motor supply physically removed; UART/RNG not required for manual encoder, EN, PWM and
 fatal-disable observation. Physical checks require actual equipment and results.

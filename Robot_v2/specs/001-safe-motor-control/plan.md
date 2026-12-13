@@ -2,7 +2,9 @@
 
 **Ветка**: `001-safe-motor-control` | **Дата**: 2026-11-01 | **Спецификация**: [spec.md](spec.md)
 **Статус**: план пересмотрен по текущему репозиторию. Разрешена подготовка реализации;
-неподтверждённые предложения и физические допуски перечислены отдельно. Прошивка не изменена.
+неподтверждённые предложения и физические допуски перечислены отдельно. Текущее выполнение
+T015: STOP/readiness реализованы, main.c подключает disabled-инициализацию; физическая
+приёмка и полная production readiness остаются открытыми (см. validation.md).
 
 ## Summary
 
@@ -13,8 +15,11 @@
 
 Политика требований сохраняется: обычный STOP выбирает постоянный электрический BRAKE;
 фатальная ошибка, reset и истечение команды во время DRIVE дают DISABLED. Нынешние
-Motor_Stop/LeftMotor_Stop снимают EN и реализуют только DISABLED. BRAKE ещё не реализован
-и не испытан. Он не является удержанием положения или гарантией неподвижности на уклоне.
+Motor_Stop/LeftMotor_Stop снимают EN и реализуют только DISABLED. С T014 отдельный
+аппаратный модуль реализует BRAKE и проходит host-тесты; T015 подключает инициализацию
+к main.c без автоматического STOP/MOVE, с состоянием INIT_DISABLED до полной готовности.
+Физические испытания открыты. BRAKE не является удержанием положения или
+гарантией неподвижности на уклоне.
 
 ## Technical Context
 
@@ -134,8 +139,8 @@ Robot_v2/specs/001-safe-motor-control/
 ### Source Code (repository root)
 
 ```text
-Robot_v2/Core/Inc/robot_control.h, robot_hw.h, robot_encoder.h, robot_link.h  planned
-Robot_v2/Core/Src/robot_control.c, robot_hw.c, robot_encoder.c, robot_link.c  planned
+Robot_v2/Core/Inc/robot_control.h, robot_hardware.h, robot_encoder.h, robot_link.h  planned
+Robot_v2/Core/Src/robot_control.c, robot_hardware.c, robot_encoder.c, robot_link.c  planned
 Robot_v2/Core/Src/main.c, stm32f4xx_it.c, stm32f4xx_hal_msp.c                  existing
 Robot_v2/Core/Inc/FreeRTOSConfig.h                                         existing
 Robot_v2/Robot_v2.ioc, Robot_v2/.cproject                                  existing

@@ -26,6 +26,13 @@
 
 #include <string.h>
 #include "robot_encoder.h"
+#include "robot_control.h"
+#if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
+#include "robot_g0_pair_probe.h"
+#endif
+#if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
+#include "robot_fault_injection.h"
+#endif
 
 /* USER CODE END Includes */
 
@@ -40,6 +47,7 @@ typedef struct
   uint32_t raw_right;
   RobotEncoder left;
   RobotEncoder right;
+  RobotControl control;
   uint32_t left_age_ms;
   uint32_t right_age_ms;
   bool left_stale;
@@ -53,6 +61,9 @@ typedef struct
 
 /* Set to 1 only for a supervised left-wheel test. */
 #define LEFT_MOTOR_TEST 0
+#if LEFT_MOTOR_TEST
+#error "Legacy direct-PWM auto-test is disabled; supervised motion must use control."
+#endif
 #define ENCODER_SAMPLE_PERIOD_MS 10U
 /* Evidence flags are deliberately conservative; change only after T010/rate proof. */
 #define LEFT_ENCODER_HARDWARE_VERIFIED false
@@ -69,6 +80,8 @@ typedef struct
 
 /* Private variables ---------------------------------------------------------*/
 I2S_HandleTypeDef hi2s3;
+
+IWDG_HandleTypeDef hiwdg;
 
 SPI_HandleTypeDef hspi1;
 
@@ -92,15 +105,16 @@ typedef enum
 {
   MOTOR_STATE_WAITING,
   MOTOR_STATE_FORWARD,
-  MOTOR_STATE_STOPPED
+  MOTOR_STATE_DISABLED
 } MotorState_t;
 
 static volatile MotorState_t motorState = MOTOR_STATE_WAITING;
+static RobotControl motorControl; /* Only motorTask owns normal runtime outputs. */
 
 osThreadId_t motorTaskHandle;
 const osThreadAttr_t motorTask_attributes = {
   .name = "motorTask",
-  .stack_size = 128 * 4,
+  .stack_size = 1024, /* Shared UIF-wait/diagnostic call chain exceeds512B in G0. */
   .priority = (osPriority_t) osPriorityNormal,
 };
 
@@ -127,6 +141,7 @@ static void MX_TIM3_Init(void);
 static void MX_TIM4_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_TIM2_Init(void);
+static void MX_IWDG_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -172,6 +187,7 @@ static void Encoder_CaptureAndPublish(void)
     encoderSnapshot.raw_right = rightRaw;
     encoderSnapshot.left = leftEncoder;
     encoderSnapshot.right = rightEncoder;
+    encoderSnapshot.control = motorControl;
     encoderSnapshot.left_age_ms = robot_encoder_age_ms(&leftEncoder, nowMs);
     encoderSnapshot.right_age_ms = robot_encoder_age_ms(&rightEncoder, nowMs);
     encoderSnapshot.left_stale = robot_encoder_is_stale(&leftEncoder, nowMs);
@@ -181,6 +197,7 @@ static void Encoder_CaptureAndPublish(void)
     __set_PRIMASK(irqState);
 }
 
+/* Pre-scheduler boot inhibit only; runtime writes go through robot_control. */
 static void Motor_Stop(void)
 {
     HAL_GPIO_WritePin(GPIOD,
@@ -199,18 +216,7 @@ static void LeftMotor_Stop(void)
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
 }
 
-#if LEFT_MOTOR_TEST
-static void LeftMotor_Forward(uint8_t speed)
-{
-    if (speed > 100) speed = 100;
-    LeftMotor_Stop();
-    if (speed == 0) return;
-    uint32_t pulse = ((__HAL_TIM_GET_AUTORELOAD(&htim1) + 1U) * speed) / 100U;
-    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
-    HAL_GPIO_WritePin(GPIOD, R_EN_L_MOTOR_Pin | L_EN_L_MOTOR_Pin,
-                      GPIO_PIN_SET);
-}
-#endif
+
 
 /* USER CODE END 0 */
 
@@ -250,6 +256,7 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM1_Init();
   MX_TIM2_Init();
+  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
 
   Motor_Stop();
@@ -358,8 +365,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 8;
@@ -417,6 +425,34 @@ static void MX_I2S3_Init(void)
   /* USER CODE BEGIN I2S3_Init 2 */
 
   /* USER CODE END I2S3_Init 2 */
+
+}
+
+/**
+  * @brief IWDG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_IWDG_Init(void)
+{
+
+  /* USER CODE BEGIN IWDG_Init 0 */
+
+  /* USER CODE END IWDG_Init 0 */
+
+  /* USER CODE BEGIN IWDG_Init 1 */
+
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_32;
+  hiwdg.Init.Reload = 79;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN IWDG_Init 2 */
+
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
@@ -831,18 +867,27 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
+void vApplicationAssertFailed(void) { robot_hw_fatal_disable(ROBOT_FAULT_ASSERT); }
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+    (void)xTask; (void)pcTaskName;
+    robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE);
+}
+void vApplicationMallocFailedHook(void) { robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE); }
+
 void StartMotorTask(void *argument)
 {
     (void)argument;
-
-    Motor_Stop();
-    LeftMotor_Stop();
-    motorState = MOTOR_STATE_STOPPED;
-
-#if LEFT_MOTOR_TEST
-    uint32_t testStartMs = HAL_GetTick();
-    uint8_t testStage = 0;
-#endif
+    if (robot_hw_init() != ROBOT_HW_OK)
+    {
+        Error_Handler();
+    }
+    robot_control_init(&motorControl);
+    if (robot_control_set_ready(&motorControl) != ROBOT_CONTROL_ACCEPTED)
+    {
+        Error_Handler();
+    }
+    motorState = MOTOR_STATE_DISABLED;
 
     /* The configured RTOS tick is 1 kHz; do not silently reinterpret ms. */
     if (osKernelGetTickFreq() != 1000U)
@@ -870,22 +915,17 @@ void StartMotorTask(void *argument)
             Error_Handler();
         }
         Encoder_CaptureAndPublish();
+        robot_control_tick(&motorControl, HAL_GetTick());
 
-#if LEFT_MOTOR_TEST
-        uint32_t elapsedMs = HAL_GetTick() - testStartMs;
-        if (testStage == 0 && elapsedMs >= 3000U)
-        {
-            LeftMotor_Forward(30);
-            testStartMs = HAL_GetTick();
-            testStage = 1;
-            motorState = MOTOR_STATE_FORWARD;
-        }
-        else if (testStage == 1 && elapsedMs >= 2000U)
-        {
-            LeftMotor_Stop();
-            testStage = 2;
-            motorState = MOTOR_STATE_STOPPED;
-        }
+#if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
+        /* Separate G0 image only. Same output owner, manual arm, no motor power. */
+        robot_g0_probe_poll(HAL_GetTick());
+#endif
+
+#if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
+        if (robot_fault_inject_poll()) robot_hw_wdg_refresh();
+#else
+        robot_hw_wdg_refresh(); /* End of healthy cycle: feed IWDG after full iteration. */
 #endif
     }
 }
@@ -904,6 +944,7 @@ void StartDefaultTask(void *argument)
   /* init code for USB_HOST */
   MX_USB_HOST_Init();
   /* USER CODE BEGIN 5 */
+  (void)argument;
   /* Infinite loop */
   for(;;)
   {
@@ -914,8 +955,8 @@ void StartDefaultTask(void *argument)
 	    case MOTOR_STATE_FORWARD:
 	      message = "Motor: forward\r\n";
 	      break;
-	    case MOTOR_STATE_STOPPED:
-	      message = "Motor: stopped\r\n";
+	    case MOTOR_STATE_DISABLED:
+	      message = "Motor: disabled\r\n";
 	      break;
 	    case MOTOR_STATE_WAITING:
 	    default:
@@ -965,19 +1006,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-
-	  /* Снять разрешение драйвера, если GPIOD уже включён */
-	  if (__HAL_RCC_GPIOD_IS_CLK_ENABLED())
-	  {
-	    HAL_GPIO_WritePin(GPIOD,
-	                      GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3,
-	                      GPIO_PIN_RESET);
-	  }
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+  robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE);
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT

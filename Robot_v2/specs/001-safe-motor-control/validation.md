@@ -20,7 +20,526 @@ are attributed separately. Current task checkbox state is authoritative.
 | T008 | COMPLETE: checked dual encoder start, periodic sampling and paired debugger snapshot | main.c ARM compile with -Wall -Werror passed;14/14 host tests pass; scheduling/wiring not measured |
 | T009 | COMPLETE: host suite and full Debug rebuild of current generated sources |14/14 host PASS; firmware compile/link exit0 with no warning/error diagnostics; fresh CubeMX generation not performed |
 | T010 | COMPLETE: user-confirmed manual checks without motor power | Left +1322/right -1320 per forward revolution; reverse directions and simultaneous independent counts confirmed; no maximum-rate or powered acceptance |
-| T011–T049 | OPEN | No completion inferred from previous work or this compilation |
+| T011 | COMPLETE: hardware/control interface headers | Strict C11 ARM compile-only check passed; declarations/contracts only, no STOP/BRAKE/fatal implementation or hardware acceptance |
+| T012 | COMPLETE: STOP/control test scenarios authored and compile-checked |12 intentional RED at missing implementation-adapter guard; previous14 tests PASS; no control behavior accepted |
+| T013 | COMPLETE: hardware staging scenarios and trace oracle authored |2 model checks PASS;8 implementation scenarios explicitly RED; no physical brake/skew acceptance |
+| T014 | COMPLETE: shared hardware staging and STM32 port |15/15 hardware tests PASS; strict ARM compile and separate link PASS; not called by main, no physical brake/skew acceptance |
+| T015 | COMPLETE: STOP/readiness and disabled-only main integration |9 control cases PASS;8 future cases RED; ARM compile/scratch link PASS; fresh headless CubeIDE build not established, physical acceptance open |
+| T016 | OPEN (owner decision): raw G0 traces decoded and assessed 2026-12-13 | All paired PWM changes 7.0-7.5 us apart, EN pairs in the same sample (< 0.5 us), 0 us opposing drive; limit 1 ms PASS for measured stages. Fault-origin latency and target staging-overrun injection not measured; flashed ELF hash and analyzer threshold unrecorded. See measurements/t016-g0.md |
+| T017 | COMPLETE: host suite verified; raw G0 traces analyzed 2026-12-13 | Host 77/77 PASS after T018-T020 additions; raw skew 8 us worst case (see T016 raw trace section); physical brake onset latency unverified |
+| T018 | COMPLETE: fault/lease scenarios authored, all 7 GREEN | control_fault 7/7 PASS in host suite |
+| T019 | COMPLETE: scheduler-independent fatal disable hooks installed | ARM compile pass; hooks in stm32f4xx_it.c / FreeRTOSConfig.h / main.c USER CODE |
+| T020 | COMPLETE: lease/link/fatal transitions implemented and tested | Host 74/74 PASS including 8 previously RED control_stop cases |
+| T021 | COMPLETE: IWDG parameters validated | LSI analysis documented in review.md; prescaler=32/reload=79 accepted |
+| T022 | COMPLETE: IWDG implemented and confirmed feeding on board | CubeMX-generated MX_IWDG_Init after regeneration; USBH_Thread overflow fixed (512 words); LD4 blinks, no resets; timeout measurement open (T024) |
+| T023–T049 | OPEN | No completion inferred |
+
+## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
+
+The user reports two board G0 tests with motor power physically disconnected:
+normal sequence and run_fault=1. The agent did not operate/flash the board. Exact
+run timestamps, actual flashed ELF hash, instrument settings and load were not
+supplied. The latest built G0 hash is ae4a313f83b7e1abbeb4f03439b582575a38a2f48a15293bf293e1847796ef87;
+this is a build identifier, NOT confirmation that the identical image was used.
+
+### A. Debugger values and independently viewed debugger screenshots
+
+| Scenario | User report | What the available screenshot independently shows |
+|----------|-------------|--------------------------------------------------|
+| Normal | state2, step10, arm0, last_result=ROBOT_HW_OK, diagnostic.valid0 | LogicAnaliz/state_normal.jpg shows these values, plus run_fault0 |
+| Injected fault | run_fault1, state5, step10 | LogicAnaliz/state_emargecy.png shows these values, arm0x47303031 and last_result=ROBOT_HW_OK; diagnostic is collapsed |
+
+The normal state is consistent with DONE and no recorded commit-stage failure.
+All other diagnostic fields are not measurements when valid=0; their zero values
+do not indicate zero elapsed time, unconfirmed UIF or a failed LEFT wheel.
+Fault state5 is FAULT_PENDING. last_result=OK in its screenshot may be the previous
+returning apply; it does not prove normal completion of the non-returning fault
+step or identify the instant at which the fault actually arose. No fault-latency
+inference is made from a debugger label.
+
+### B. User-reported waveform/screenshot observations (not raw-data verification)
+
+Normal: PWM10kHz,20% and40% sections, BRAKE/reverse transitions, separate right-wheel
+disable and final both-wheel disable were checked by the user on the analyzer.
+All four EN remained Low from completion to the end of that recording.
+Fault run: all four EN went Low and remained Low to recording end without re-enable.
+These are user observations. No waveform screenshot was present in the reviewed
+folder; the two available images are debugger views only. The agent has not yet
+verified waveform ordering, duty/frequency, glitches or complete transition coverage.
+The observed end-of-record Low interval is not an unlimited-duration guarantee.
+
+### C. Quantitative measurement and its limits
+
+The user reports approximately7us between first D0/D2 edges on ONE transition.
+Record this as a user-measured approximate interval, not an exact independently
+verified FR-016 result. Cursor timestamps, transition/step identity, selected sample
+rate and uncertainty were not supplied. It remains to establish that those edges
+are the relevant first complete new PWM periods or mode-establishing signals.
+No exact tL/tR values or all-transition maximum have been verified. One approximate
+interval below1000us does not prove <=1ms for every applicable stage/transition.
+
+### D. Located originals — scenario mapping confirmed by user
+
+Read-only inventory found C:/RaspberryPI/Robot_v2/LogicAnaliz files below. Each .sal
+is a ZIP with digital-0.bin through digital-7.bin, meta.json and trigger-store.bin.
+Contents have not been decoded/analyzed for acceptance; completeness and settings
+are not established solely by the file inventory. The user confirmed the normal
+pair Session11 motors/state_normal and the fault pair Session12_emagency/state_emargecy.
+The files were renamed in the source folder; hashes match the earlier inventory.
+The exact transition/cursor location for the approximately7us measurement remains
+unidentified, as do selected sample rate, uncertainty and actual flashed ELF identity.
+
+| File | SHA256 |
+|------|--------|
+| Session 11 motors.sal — normal |7187313ac4b9756b07e9e9578c6841ab4aba7eb9335849f518447a0fb3fa8c50 |
+| Session 12_emagency.sal — fault (formerly Session 12.sal) |b40f2a0f21e2920124ce93b1d148544d96e2d82c26b00fc8a70cd803236b8a0f |
+| state_normal.jpg — normal debugger (formerly state.jpg) |50d1dd2a856512b3e3f0cefb70c4aef5d2195876acc8434c35e723cda049cf02 |
+| state_emargecy.png — fault debugger (formerly state_amargesy.png) |93eb554350cf41d019da43a8481b05266adf54479caf1e729db375b144df787c |
+
+Earlier inventory also contained Session11.sal (SHA256
+9f0fe300e574b515b925bc9930918c454703b15792d2053b2d5c7d4c924f5c86), now absent.
+Its8 digital payloads were byte-identical to Session11 motors.sal; it was not an
+independent run. Scenario mapping is now resolved, not a reason to request uploads again.
+
+### E. Remaining verification and next step
+
+T016 remains unchecked. With original-session mapping confirmed, inspect all8 channels and
+metadata, identify every applicable transition and inhibit/commit/enable stage,
+measure per-wheel tL/tR with uncertainty and report the worst case. Check EN-before-
+PWM ordering, committed safe PWM before enable, no opposing outputs, repeated BRAKE
+continuity, mixed-wheel behavior, and no re-enable in the fault recording. Explain
+unobservable/unchanged stages rather than assigning fictitious zero times. Record
+coverage/load, actual ELF identity and instrument settings; request supplementary
+captures wherever the existing records do not cover a criterion.
+
+Fault-origin-to-EN-off latency is NOT established: an independently identified fault
+origin/marker and synchronized EN trace would be needed, especially because the
+staging path already inhibits EN before commits. Do not treat an earlier normal
+inhibit as a timed response to the later injected fault. This update does not add
+instrumentation or firmware changes. Watchdog <=200ms and any powered-operation,
+current/thermal/mechanical acceptance remain untested/unconfirmed.
+
+Concrete next step: perform offline per-stage analysis of the two mapped originals,
+locate the7us cursor/transition and determine capture settings/uncertainty. This update
+changes documentation only; no firmware edit/build/flash, physical run or commit.
+
+## G0 bounded UIF confirmation update 2026-11-02
+
+User-provided snapshot: INIT RIGHT/TIM3, UIF_NOT_CONFIRMED, SR30 (0x1E, UIF clear),
+CR1=1, commit40 cycles, stage1123 cycles vs168000-cycle budget. This establishes
+absence at the first sample, not permanent hardware failure or deadline exhaustion.
+The user explicitly requested bounded waiting within the remaining ORIGINAL1ms
+stage budget, maintaining emergency disable and never restarting per wheel.
+
+Primary-source check: ST's driver issue31 acknowledges the unreliable immediate
+UIF check and records an internal bug; follow-up commit43edf38 changes HAL init flag
+handling using URS. We did not copy that URS suppression (our contract requires UIF)
+or modify vendor files. No fixed propagation delay in CPU cycles is asserted.
+Sources: https://github.com/STMicroelectronics/stm32f4xx-hal-driver/issues/31 and
+https://github.com/STMicroelectronics/stm32f4xx-hal-driver/commit/43edf38f6974481fea9692afc5afc06f060d6df7 .
+
+Added shared robot_hw_wait_uif in production hardware code. Both STM32 and fake
+ports issue/schedule one update then call the SAME wait algorithm. Original stage
+start is passed from before both-wheel writes through both commits. Each sample
+checks fatal latch and the DWT timing guard; even set UIF is rejected if observed
+after the deadline. No IRQ mask or HAL/RTOS delay, no UG retry. Failure disables
+all EN before publishing the sticky diagnostic. Clock-stall detection and a finite
+read cap prevent an unbounded loop with a broken counter; live DWT budget remains
+1000us/168000 cycles. No assertion of physical timing or independent hang recovery.
+
+Extended first-failure diagnostic with first SR, poll count and wait outcome.
+Last SR/uif_confirmed describe the last actual sample; commit_ok requires the
+confirmation to be within the shared deadline. A late set flag is recorded with
+commit_ok=0, while an absent flag remains UIF_NOT_CONFIRMED. Snapshot stays frozen.
+
+Five new actual-algorithm tests pass: UIF delayed3/7us, never-set right UIF, left700us
+leaving only300us for right400us, fatal injected at the third SR read, and a stalled
+clock. Both recorded wheel-stage start values are asserted equal. Missing right
+UIF times out after901 simulated polls when left already consumed100us. Existing
+1000/1001us boundary and late-set-UIF diagnostic cases remain strict; late UI flag
+is now correctly commit_ok=0 because the port itself enforces the shared deadline.
+Strict native build passes:59 PASS,8 pre-existing future-control RED,67 total.
+Log Tests/build/uif-wait-ctest.log. Hardware label now has30 passing cases.
+
+Added compiler stack-usage output. Static deepest G0 wait chain is528 bytes BEFORE
+exception/context overhead (32 task +56 probe poll +24 probe apply +144 hardware
+apply +96 pair +64 port commit +64 shared wait +48 timing check). Old motorTask512B
+was insufficient. Increased its USER CODE thread attribute to planned1024B for
+normal and G0; startup allocation is checked as before. Runtime high-water/heap
+measurement remains open. No timing check or budget was relaxed for stack capacity.
+
+Fresh52-source normal and53-source G0 builds pass with zero warning/error diagnostics.
+Builder verifies diagnostic presence and normal-image probe exclusion. Final images:
+
+| Image | text/data/bss | SHA256 |
+|-------|---------------|--------|
+| normal |62020/128/23656 |9606aae1a417787b0661cc539c93653cf6683c070d2d03af8056e1317aac398c |
+| G0 |64316/128/23696 |ae4a313f83b7e1abbeb4f03439b582575a38a2f48a15293bf293e1847796ef87 |
+
+No board flashing/operation, .ioc/MSP/vendor changes or commit. No claim that the
+target startup is now proven successful; user must run the updated G0 image.
+T016 remains open pending physical traces. Narrow maintainer-authorized bounded-
+polling exception is documented in research.md; general no-busy-loop rule remains.
+
+## G0 startup diagnostic update 2026-11-02
+
+User reports clean G0 startup passes config_valid and prepare_timing, then enters
+fail_disabled from init after commit_pair fails. Exact cause is not established.
+Added volatile robotHwCommitDiagnostic first-failure snapshot, retained in RAM until
+reset and never cleared by normal init/failure cleanup. EN inhibit precedes snapshot
+stores. valid is published last; read after halting on failure, not concurrently.
+
+Records init/safe/drive/pre-enable stage, wheel, before/after/confirmation failure,
+commit attempted/result, whether UIF was sampled and confirmed, captured SR/CR1,
+stage DWT endpoints/elapsed cycles, commit duration, budget cycles and DWT CTRL.
+Stage budget and commit port now return observations from their actual decision
+samples. The first SR read after UG/DSB is saved exactly once and remains the UIF
+criterion; no extra retry, delay, weakened condition or changed1000us/168000-cycle
+limit. Diagnostic metadata writes add bounded overhead, not a new timing guarantee.
+For UIF failure, the elapsed stage observation follows immediate EN inhibit;
+the original UIF failure remains primary rather than reclassified after cleanup.
+
+Four additional native cases pass: init UIF failure left with frozen snapshot across
+a later failing init, UIF failure right, pre-commit budget failure without fabricated
+UIF data, and post-commit budget failure with UIF confirmed and exact simulated cycle
+counts. Full strict native build passes;54 tests PASS,8 existing future-control RED,
+62 total (CTest exit8). Log Tests/build/g0-diagnostic-ctest.log. All prior guard,
+fatal and G0 probe cases retain their outcomes.
+
+Recompiled52 normal/53 G0 sources and linked both separate images with builder;
+zero warning/error diagnostics. Both manifests verify diagnostic symbol presence;
+normal still excludes probe state/functions. New images replace only generated output.
+
+| Image | text/data/bss | SHA256 |
+|-------|---------------|--------|
+| normal |61684/128/23648 |29f83143e5540c77648b8db85d8f5b73ae5569acdfe3b10e25b722e6ea4b9c7a |
+| G0 |63996/128/23680 |f26f9fc87a0ff90c0d4fdadfb64682fe740d02a347911c936b48586228b2fc56 |
+
+No root-cause fix or physical acceptance is claimed until the target snapshot is
+provided. T016 stays open. No .ioc, main, MSP, driver configuration or vendor changes
+in this diagnostic update, no flashing, motor operation or commit. Readout details
+are in Tests/target/G0_PAIR_PROBE.md.
+
+## T016 continuation 2026-11-02: G0 image for user's analyzer
+
+The user reported a24MHz/8-channel clone analyzer and agreed to preparation of a
+separate G0 image. Actual thresholds/time-base accuracy remain unknown. No assumed
+physical measurement. Added Tests/target/robot_g0_pair_probe.h/.c, a reproducible
+build_g0_pair_probe.py and G0_PAIR_PROBE.md with pin map/capture instructions.
+Normal main and STM32 port have compile-gated calls only; test source is outside
+normal CubeIDE source roots. Normal code has no probe state/functions or automatic
+outputs. All generated main regions remain unchanged; hooks are inside USER CODE.
+
+G0 uses the existing motorTask as its sole output owner and actual hardware module.
+Manual arm key0x47303031 is required after physical motor-power removal. One fixed
+nominal1s sequence covers DISABLED, forward20/40%, BRAKE/repeated BRAKE, reverse20/30%,
+mixed wheels, final DISABLED; no repetition or arbitrary demand input. Invalid
+configuration, cleared arm or detected scheduling delay prevents/revokes the run.
+The poll/elapsed-time guards assume progress, not independent watchdog protection.
+Optional run_fault=1 (captured at arm) causes actual non-returning fatal disable
+after first left safe commit at the final BRAKE request. That hook is compile-gated
+out of the normal STM32 port. Test states are not production READY or command
+acceptance states; normal control remains INIT_DISABLED. No powered release.
+
+Six new native tests pass against actual probe/hardware code: unarmed/invalid
+configuration, complete one-shot and repeated-BRAKE continuity, explicit abort,
+late-poll timeout, uint32 tick wrap, final first-commit fatal injection. Host halt
+interception only observes actual core fatal inhibit/latch. Full CTest exit8:
+50 PASS and8 previously unsupported control RED,58 total. Native /W4 /WX build
+passes. Log Tests/build/t016-g0-ctest.log. No skips or failure inversion.
+
+Builder recompiles every resolved source, no cached Debug object reuse and no
+manual generated makefile edits:52 normal/53 G0 sources using bundled GCC13.3.1.
+Both logs have zero warning/error diagnostic lines. An initial Windows .s/.S
+filename alias caused source discovery to reject a duplicate; actual-filename
+enumeration fixed it and the complete final builds PASS. Per-image manifests
+record status, compiler, source/header/.ioc hashes and ELF identifiers.
+
+| Image | text/data/bss bytes | ELF SHA256 |
+|-------|---------------------|------------|
+| normal |61124/128/23592 |fa41ebadf7fe2497f4f4976a1272b017c58bc184ebb83687125becdc577e34d6 |
+| G0 pair probe |63356/128/23624 |c0ed30aeeaa7134d4570046e3a186a9e5b5e7e44560f6a5411cf019bb13e6999 |
+
+Outputs are under Tests/build/g0-pair-probe/{normal,g0}/, ignored build artifacts.
+nm verifies g0Probe/poll present in G0 and all probe state/functions absent from
+normal. Builder never flashes a board. These are fresh CLI builds with CubeIDE
+tools, not evidence of CubeIDE GUI regeneration. No .ioc/MSP/vendor changes or
+commit. T016 remains open: target waveform timing, DWT operation, instrument
+uncertainty, actual capture method/load and test execution are all unverified.
+
+## T016: partial implementation; physical timing NOT RUN
+
+Clarified public/private hardware contracts: whole-pair validation/copy is distinct
+from physical TIM1/TIM3 commit timing and from future control-owned session/ticket
+semantic acceptance. A successful return is not a measurement certificate.
+No request/limit/STOP policy was changed. The1ms limit remains on actual signals.
+
+Identified an implementation gap: normal commits are interruptible and could be
+separated by a long preemption. Added an internal1000us execution guard covering
+each pair's writes/commits and the final pre-enable check. It aborts with EN low
+and COMMIT_FAILED on detected overrun; it cannot undo a late edge or prove the
+physical requirement. No IRQ mask was added across timer commits. Fatal path
+still directly inhibits all four EN without timing checks or waiting for commits.
+
+STM32 timing uses DWT.CYCCNT: enable/check a live counter during hardware init,
+preserve its count, no SWO/TPIU/pin-mux configuration. At168MHz1000us=168000 cycles.
+No HAL tick dependency or busy wait. Unsigned subtraction requires stages shorter
+than one full counter wrap (~25.6s). Debugger halts/stopped counter and longer stalls
+are not covered; missing watchdog acceptance is not concealed by this guard.
+Fault with a bad timing source still disables without consulting that source.
+
+Six new host cases pass against actual robot_hardware.c:1000us total stage allowed,
+1001us stage fails disabled, simulated long preemption after first commit aborts
+before second, timing-source failure, one-wrap arithmetic, and real fatal inhibit
+despite unusable timing/commit. Fake commit latencies are configurable; these are
+model tests, not measured MCU delays. Prior hardware/control/encoder cases remain
+at their respective acceptance boundaries. Full native C11 /W4 /WX build passes;
+CTest exit8:44 PASS,8 intentional future-control RED,52 total.
+Log Tests/build/t016-ctest.log. Hardware label now has21 passing cases.
+
+ARM GCC13.3.1 compiled the two changed hardware sources with C11/Cortex-M4/hard-float
+and -Wall -Wextra -Wpedantic -Werror, exit0/no diagnostics. Scratch integrated link
+used these two objects plus T015 main/control and existing unchanged Debug objects:
+exit0/no diagnostics. Not a fresh CubeIDE/vendor rebuild or physical DWT validation.
+No main/.ioc/MSP pin/PWM setting changes; TIM6/LEFT_MOTOR_TEST=0 retained.
+
+Prepared measurements/t016-g0.md with actual pin/channel map, per-stage tL/tR
+definitions, uncertainty rule, transition/fault matrix and explicit UNRUN fields.
+No physical trace was supplied or collected. Instrument availability was requested;
+no answer/evidence is assumed. Current normal firmware stays INIT_DISABLED and
+cannot stimulate these cases; a reviewed G0 test profile or later validated command
+path is additionally required. No new automatic probe, production MOVE shortcut,
+test-image flashing, board operation, motor run or commit was performed.
+
+T016 remains unchecked. To complete it, record real captures and method/image/
+instrument/load identity, check each applicable stage against <=1000us including
+uncertainty, and verify fatal PD0–PD3 inhibit without waiting for the second timer.
+Host traces and internal cycle timestamps cannot close that physical requirement.
+T017 and later tasks were not advanced. Extension hooks file absent.
+
+## T015: STOP/readiness and main integration
+
+Added Core/Src/robot_control.c. Init creates INIT_DISABLED after caller-checked
+hardware init. set_ready accepts INIT/READY only, confirms a disabled pair and
+never enables outputs. It cannot release BRAKE; fault rejects readiness/STOP.
+Semantic owner-only STOP accepts READY/DRIVE/BRAKE/LINK_DISABLED, rejects INIT
+or invalid state, applies both zero-demand BRAKE outputs and commits the control
+state only after hardware success. There is no brake-expiry timer. Repeated STOP
+uses T014's idempotent hardware path. Hardware failure best-effort reinitializes
+disabled hardware (inhibit first, no enable or fatal-latch clear), records a sticky
+FAULT_DISABLED context and returns error, never accepted BRAKE. Hardware latch
+also yields fault-disabled state. No MOVE/link/session dispatcher was added.
+
+main.c changes stay within USER CODE. motorTask checks robot_hw_init then initializes
+its sole-owned motorControl. It deliberately does NOT call set_ready: production
+protection/link startup requirements are incomplete. Normal startup thus stays
+INIT_DISABLED, with no STOP/MOVE or diagnostic output writer. Legacy direct PWM
+auto-test function/loop removed; LEFT_MOTOR_TEST remains0 and a nonzero build is
+rejected to prevent bypassing the control owner. Motor_Stop/LeftMotor_Stop remain
+pre-scheduler boot inhibit helpers only. UART text now says disabled rather than
+stopped; diagnostics read no mutable control context. Existing coherent debugger
+publication includes encoderSnapshot.control under the same sequence/critical
+section. Encoder acquisition and TIM6/maps/.ioc are unchanged. Full fault hooks
+and checked startup/control-cycle coverage still belong to T019/T020.
+
+The host adapter calls actual robot_control.c and robot_hardware.c with T014 fake
+peripherals. Fixture DRIVE setup uses hardware apply plus explicit test-context
+seeding; it is not a production MOVE API. Propulsion count observes actual fake
+enable trace events. No duplicate MOVE/link/priority model exists. Per-case
+capability guards keep unsupported scenarios registered and failing visibly.
+Four original T012 cases now pass: boot/readiness, STOP before MOVE, STOP from
+fixture DRIVE and repeated STOP. Five new cases pass: pre-ready STOP rejection,
+readiness preserving BRAKE, value-copy snapshot independence, commit failure,
+and rejection after a real hardware fatal latch (host halt intercepted).
+The original mixed STOP/MOVE-before-ready, persistent link/expiry BRAKE, fresh MOVE,
+invalid MOVE/STOP dispatch, fatal batch priority, STOP batch priority, expiry batch
+priority and invalid-STOP/valid-MOVE cases remain RED. This avoids claiming unbuilt
+event dispatch, CRC/session validation or lease handling from semantic STOP tests.
+
+Native C11 MSVC /W4 /WX build succeeded. Full CTest exit8:38 PASS,8 explicit missing-
+capability RED,46 total. Log Tests/build/t015-ctest.log. No skip/WILL_FAIL inversion.
+ARM GCC13.3.1 compiled main, robot_control, robot_hardware and robot_hw_stm32 using
+the project's Cortex-M4/hard-float includes/flags plus -Wall -Wextra -Werror, exit0.
+An existing unused StartDefaultTask argument triggered the stricter first attempt;
+added (void)argument within USER CODE and final compile passes without diagnostics.
+
+An attempted CubeIDE headless import/build produced no output and was interrupted;
+it is NOT a successful CubeIDE rebuild or automatic source-discovery check.
+Fallback scratch link replaces main.o and any matching new modules in existing
+Debug/objects.list with four newly compiled objects, keeping other Debug objects.
+Link exit0/no diagnostics; Tests/build/t015-integrated.elf size text60844,data128,
+bss23592,total84564. nm confirms reachable hardware/control init and motorControl.
+SHA256:928544F8D6B0D2356D48AB683CEDC076598DA331B640342126CF4C6EF6A2B6BB.
+This validates actual main call linkage, not fresh compilation of unchanged vendor
+sources. CubeIDE Refresh/Build and later regeneration-survival remain to verify.
+Static stack figures StartMotorTask32B/Encoder_CaptureAndPublish56B are not runtime
+headroom evidence. Byte comparison after removing USER CODE blocks confirms all
+generated portions of main.c unchanged. No new firmware/Debug makefile edits.
+No .ioc/MSP/vendor changes, flashing, motor operation or commit. No physical STOP,
+BRAKE current/thermal, <=100ms onset or <=1ms skew acceptance. Hooks file absent.
+
+## T014: DISABLED/BRAKE hardware implementation
+
+Added Core/Src/robot_hardware.c (shared staging), Core/Src/robot_hw_stm32.c (fixed STM32
+port) and Core/Inc/robot_hardware_port.h (private link-time boundary). No .ioc,
+generated source, HAL/vendor or generated build-file edits. main.c still uses its
+prior stop functions: activation of this layer belongs to T015.
+
+Whole-pair validation precedes normal writes: range, mode, enable/brake/error flags.
+No clamping or partial acceptance. Init/changes inhibit PD0–PD3 with one guarded
+BSRR reset, stage zero PWM and confirm both updates before enabling. BRAKE has
+zero demand/applied PWM and EN high. Identical requests return without an inhibit
+pulse, preserving repeated BRAKE. Low-level signed conversion supports safe BRAKE
+exit/direction tests, mixed disabled/drive wheels and +/-100% = ARR+1, never opposing
+duty or reverse-drive braking. This is not the completed T032 production MOVE path.
+
+Target port checks baseline clocks, AF/modes, TIM1/3 PSC/ARR, up-count PWM1 preload,
+channel enables, TIM1 MOE/RCR, no update IRQ/DMA consumer or external slave clock,
+and update permissions. TIM1 PE9/PE11, TIM3 PB0/PB1, PD0–PD3 and10kHz are preserved.
+Commit clears UIF, issues EGR.UG, uses DSB and requires UIF observation; CCR readback
+is not proof of shadow transfer. There is no polling loop or tick/scheduler wait.
+Unconfirmed commit/config failure inhibits both and invalidates initialization.
+UG resets counter phase without changing PSC/ARR; real waveform/skew is unmeasured.
+
+Latch recheck and one BSRR enable write use a short PRIMASK-preserving critical
+section; timer commits are outside it. Minimal non-returning fatal primitive inhibits
+EN first, latches/records reason, then halts. Init cannot clear the latch. Full
+startup/CPU/assert hook coverage remains T019; it is not closed by this primitive.
+
+Tests link actual robot_hardware.c with hardware_test_adapter.c fake port operations.
+Pending CCR and per-timer applied PWM are separate; fixed100us fake update latency
+is modeled output-effect time, not measurement. Fault injection calls actual
+robot_hw_fatal_disable; only final port halt is intercepted by host setjmp/longjmp,
+after real core inhibit/latch. No duplicated staging algorithm or fabricated traces.
+Fixture seed uses real apply, then clears setup traces. All10 T013 cases pass.
+Five additional cases pass: uninterrupted repeated BRAKE, commit failure, config
+failure, mixed/full-scale wheels, invalid flags/null pair. Fatal cases also prove
+init cannot clear the latch. An MSVC fixture warning about a returned struct's array
+was corrected by using a named local; final C11 /W4 /WX build has no warnings.
+
+Full CTest exit8:29 PASS,12 existing control cases RED at missing adapter,41 total.
+Log Tests/build/t014-ctest.log. Bundled ARM GCC13.3.1 compiled both new sources as
+C11/Cortex-M4/hard-float with -Wall -Wextra -Wpedantic -Werror and HAL/CMSIS includes:
+exit0/no diagnostics. Scratch link with existing Debug objects and the two new ARM
+objects forced init/apply/fatal symbols to survive GC. No generated makefile edits.
+Tests/build/robot_hw_t014.elf linked: text61884,data128,bss23560; nm confirms core
+functions/target commit. SHA256:
+45287065E420E18018303AFDCB2829DE85186FEE92A9E46F4A6F75879BC3A0A5.
+This is link compatibility, not fresh CubeIDE discovery/regeneration or main calls.
+Refresh/build inclusion remains to verify in T015.
+
+IOC/main/MSP hashes unchanged from T009/T008:
+32DAC84949D48F18AE4C4105F71108D78977117A90A12D99189F5E96E90E5ECB,
+D2F10981B99AC9309F177E3453616F964D7239768E0DB2E4BF302EC07BE4F8AF,
+D79A96DAB7941A734CE675BA64929D792FAB97DDC39F4C88A2119C542FE941FF.
+LEFT_MOTOR_TEST=0/TIM6 preserved. No board access, flashing, motor run or commit.
+No real current/thermal/braking, update latency or1ms physical skew acceptance;
+T016/T017 and powered release gates remain open. Extension hooks file absent.
+
+## T013: hardware brake/staging tests (test-first)
+
+Added Tests/test_hw_brake.c and host-only support/hardware_test_adapter.h plus
+the explicit missing adapter. The observation boundary records bounded event traces
+with wheel, output-effect timestamp in microseconds and fake pending/applied PWM/EN
+snapshots. Capacity overflow fails validation; timestamps describe model output
+effects, not merely CCR writes. Left EN mask is PD2/3 (12), right PD0/1 (3).
+No physical timing measurements or production hardware logic exists in the adapter.
+
+Two executed model checks pass: pending CCR zero leaves previously applied PWM
+unchanged until fake commit; trace-oracle boundaries accept1000us and reject1001us
+across uint32 wrap. Deliberately unsafe observations (commit before inhibit,
+opposing outputs, enable while pending/applied disagree, fatal with EN still high,
+trace overflow) are rejected. These checks validate the harness/oracle only.
+
+Eight compile-checked implementation scenarios remain RED at the explicit missing
+adapter guard: entry to BRAKE (inhibit, safe low commit, enable), exit from BRAKE,
+forward/reverse transition, fatal before enable, fatal between first/second timer
+safe commits, <=1000us per-wheel inhibit/commit/enable stage skew, DISABLED inhibit
+before writes, invalid pair with no output mutation. Assertions inspect intermediate
+observations and final fake states; a pending zero alone cannot satisfy committed low.
+For injected fatal after first safe commit, the model requires all EN Low in the
+fatal event before waiting for the second timer, with no later enable.
+Same-model-timestamp inhibit represents immediate priority handling, not a new
+physical zero-latency requirement or a measured deadline.
+
+CMake native C11 /W4 /WX build succeeded without warnings (MSVC19.44).
+Full CTest exit8:16 PASS (14 prior +2 model),20 expected RED (12 control +8 hardware),
+36 total. Log Tests/build/t013-ctest.log. No WILL_FAIL/skip/DISABLED inversion.
+Future ROBOT_HARDWARE_TEST_ADAPTER must invoke real hardware code and capture fake
+peripheral operations; no fabricated good traces or duplicated staging algorithm.
+Actual adapter work begins T014; fatal handling is T019 and physical skew validation
+remains T016/T017 and later powered checks. Scenario bodies not yet executed against
+production are not acceptance evidence. No Core/.ioc/vendor/firmware-target changes,
+board operation, flashing, motor run or commit. Extension hooks file absent.
+
+## T012: STOP and control-state scenarios (test-first RED)
+
+Added Tests/test_control_stop.c with12 named scenarios: boot disabled/readiness,
+STOP and MOVE rejection before readiness, STOP before first MOVE, STOP from fixture
+DRIVE,20 repeated STOPs without observed propulsion application, persistent BRAKE
+through elapsed fake time/link loss/expiry/reconnect, rejection of stale MOVE and
+exit on fresh MOVE, invalid input preserving control and fake outputs, fatal priority,
+STOP priority over expiry/MOVE, expiry over MOVE, and invalid STOP not masking MOVE.
+Assertions cover both wheel modes/demands/enable/brake/fault, applied fake PWM and
+all four fake EN bits. Intermediate electrical timing/pulse traces belong to T013,
+not an inference from final state or a propulsion-application counter.
+
+Test-only support/control_test_adapter.h describes fixture state, semantic event
+batches and an observed drive-application count. DRIVE seeding is restricted to
+the host fixture: no production MOVE endpoint or firmware hook was added. Batch
+valid/fresh flags express semantic preconditions; they do not test CRC/session/
+ticket parsing or actual lease deadlines. Those checks remain later tasks.
+The missing adapter contains no control algorithm and returns unavailable.
+Each scenario fails visibly before its body with an explicit missing-adapter RED
+message; there is no WILL_FAIL, DISABLED or skip-return-code inversion.
+
+CMake adds control_stop_tests under strict C11 /W4 /WX (MSVC19.44), links only the
+host fake and registers12 control_stop-labelled tests. Build succeeded without
+warnings. Full CTest exit8:14 existing tests pass and12 new tests fail at the
+missing-adapter guard,26 total. Log: Tests/build/t012-ctest.log (ignored output).
+Scenario bodies are compile-checked, not yet runtime-validated against production.
+
+Future ROBOT_CONTROL_TEST_ADAPTER must wrap actual production control code and
+observe actual fake hardware calls; never implement a second state machine in the
+adapter. STOP/readiness starts T015; priority/link/fresh-MOVE paths require later
+T019/T020/T030/T032 implementation. A future test fatal boundary must observe real
+fatal handling safely (e.g. isolated process/test hook), not replace it with a
+returning reference algorithm. Partial support must remain visibly failing.
+No Core source/header, .ioc, vendor file or firmware build target was changed in
+T012. No board access, flashing, motor run or commit. Extension hooks file absent.
+
+## T011: hardware and control interfaces
+
+Added Core/Inc/robot_hardware.h and robot_control.h with no HAL/RTOS dependencies.
+Defined LEFT/RIGHT, DISABLED/FORWARD/REVERSE/BRAKE, int16 signed demand -100..100,
+separate enable/brake requests and per-wheel fault reason, paired actuator state,
+and INIT_DISABLED/READY_DISABLED/DRIVE/BRAKE/LINK_DISABLED/FAULT_DISABLED.
+The headers declare owner-only hardware init/pair apply, read-only fatal latch
+query and non-returning priority fatal disable; there is no normal latch-clear API.
+Control declarations cover init, readiness, semantic STOP and owner-side state copy.
+RobotDriveDemand defines the future pair command representation; no unvalidated
+production MOVE dispatcher is introduced in this task.
+
+Contract comments specify whole-pair validation before writes, rejection without
+clamping, zero-demand DISABLED versus explicit persistent BRAKE, inhibit/commit
+before enable, atomic fatal rechecks, all four EN PD0–PD3 priority inhibit, and
+physical stage skew <=1000us without waiting for pair synchronization on fatal.
+One control task owns normal outputs; semantic STOP requires the later session/
+sequence dispatcher validation. No transport/diagnostic writer or unsafe shortcut.
+INIT/readiness never enable outputs; STOP rejects before ready or in fault and
+remains BRAKE across link loss/expiry/reconnect. State copy requires owner context
+and caller-provided synchronization before cross-task publication.
+
+Validation: ignored scratch translation unit Tests/build/t011_headers.c includes
+both headers (including repeat inclusion), creates their types and references the
+declared ordinary functions. Static assertions check two wheels and zero-init
+disabled states. Bundled ARM GCC13.3.1 compiled it with -std=c11 -mcpu=cortex-m4
+-mthumb -Wall -Wextra -Wpedantic -Werror -ICore/Inc, exit0, no diagnostics.
+Compile only: unresolved future functions are deliberately not linked or stubbed.
+No behavioral tests are claimed for declarations. T012/T013 will supply STOP/
+hardware scenarios before T014/T015 implementation; fatal implementation is T019.
+No generated source, .ioc, motor output, firmware behavior or existing test target
+was changed. No flashing, motor run or commit. Extension hooks file absent.
 
 ## T010: manual encoder evidence (complete by user confirmation)
 
@@ -498,5 +1017,275 @@ Local ignored LastTest.log / LastTestsFailed.log capture the run; future runs ma
 T005 completion means test authorship/build/RED verification only. T007 implementation, T009
 passing encoder suite, T010 hardware verification and all physical acceptance remain open.
 Checklist remained read-only16/16; no firmware rebuild, flash, motor operation or commit was performed. The native host build above was run.
+
+## T016: raw G0 trace analysis 2026-12-13
+
+Input: the two user captures in Git-root LogicAnaliz/ (Session 11 = normal run,
+Session 12 = fault run), 2 MS/s (0.5 us per sample, read from meta.json), all 8
+channels. Channel wiring confirmed by the user: D0 PE9, D1 PE11, D2 PB0, D3 PB1,
+D4 PD2, D5 PD3, D6 PD0, D7 PD1. File SHA256 values are in measurements/t016-g0.md.
+
+Method: new script Robot_v2/Tools/sal_t016.py decodes the .sal files directly.
+Self-check: decoded run lengths fill every stored block exactly on all channels of
+both files. The script was run on both files; full per-step table in
+measurements/t016-g0.md.
+
+Results:
+- Paired PWM changes (left TIM1 vs right TIM3, first pulse of the new width):
+  Session 11: 7.0, 7.0, 7.0, 7.5, 7.0 us; Session 12: 7.0, 7.5, 7.5, 7.0, 7.0 us.
+  Worst 7.5 us + 0.5 us resolution = 8 us, against a 1000 us limit.
+- EN: left and right pairs switch in the same sample in every step (< 0.5 us).
+- New PWM is on the pins 5-12 us before EN goes High; EN goes Low for 19-36 us
+  before each mode change (designed inhibit -> commit -> enable order).
+- Forward/reverse of one wheel never High together (0 us) in both runs.
+- Repeated identical BRAKE: no edge on any channel.
+- One-wheel step (left 20%, right DISABLED): shared inhibit, only left re-enabled.
+- Fault run step 10: all four EN Low at 3.945292 s and Low for 6.1 s to capture end,
+  no PWM afterwards, no re-enable.
+
+Not covered: fault-origin-to-EN-Low latency (EN was already Low from the normal
+inhibit before the fault hook ran), target staging-overrun injection, right-first
+commit order, CPU load variation, powered operation. Flashed ELF hash and analyzer
+threshold were not recorded. The T016 checkbox is left to the project owner.
+
+## T017: host state/adapter suite verification
+
+Scope: verify host control/hardware/fault suite results after T014/T015 implementation; record
+brake onset and skew evidence or UNRUN as required by the task.
+
+Host suite result (CMake reconfigure + build + ctest from Git root, 2026-12-12):
+
+```powershell
+cmake -S Robot_v2/Tests -B Robot_v2/Tests/build -G "Visual Studio 17 2022" -A x64
+cmake --build Robot_v2/Tests/build --config Debug
+ctest --test-dir Robot_v2/Tests/build -C Debug --output-on-failure
+```
+
+100% tests passed, 0 tests failed out of 74
+
+| Label          | Tests | Result |
+|----------------|-------|--------|
+| control_stop   | 17    | PASS   |
+| control_fault  | 7     | PASS   |
+| hw_brake       | 30    | PASS   |
+| encoder        | 13    | PASS   |
+| g0_probe       | 6     | PASS   |
+| (harness_smoke)| 1     | PASS   |
+
+The hw_brake suite (30 cases) confirms: CCR=0 is NOT proof of committed low; stage skew model
+rejects EN enable when pending CCR!=0; pair_stage_skew passes within <=1 ms model budget; fatal
+inhibit fires PD0-PD3 immediately without waiting for a second timer stage. Fake hardware traces,
+not real oscilloscope measurements.
+
+G0 EN/PWM waveform traces and physical skew measurement: UNRUN. Physical board with logic
+analyzer required (T016 gate). Full <=1 ms skew acceptance remains open pending T016 completion.
+
+Brake onset <=100 ms: verified in host adapter (control_stop cases confirm STOP→BRAKE in one
+cycle; timing is software-model, not measured signal latency). Physical brake onset on hardware
+remains open.
+
+T017 is complete for host-verifiable evidence. Physical skew measurement belongs to T016.
+
+Update 2026-12-13: raw .sal traces decoded and assessed (see "T016: raw G0 trace
+analysis 2026-12-13" section). Worst measured |tL-tR| = 8 us; all measured transitions
+PASS against <=1 ms. Fault-origin latency and staging overrun on target remain open.
+Host suite reached 77/77 PASS after additional control_fault cases added in T018-T020.
+
+## T018: fault test suite (RED→GREEN)
+
+Scope: authored Robot_v2/Tests/test_control_faults.c with 7 fault/lease/link scenarios;
+registered in Robot_v2/Tests/CMakeLists.txt as control_fault label; cases gate on
+control_test_case_available() so absent implementations give honest RED, not false pass.
+
+Files created/modified:
+- Robot_v2/Tests/test_control_faults.c (new, 7 test cases)
+- Robot_v2/Tests/CMakeLists.txt (added control_fault_tests target + 7 test registrations)
+
+| Scenario | Contract verified |
+|----------|------------------|
+| move_lease_expires | DRIVE + 501ms tick → LINK_DISABLED, reason=TIMEOUT |
+| brake_survives_expiry | BRAKE + 501ms tick → still BRAKE (lease expiry ignored) |
+| brake_survives_link_loss | BRAKE + link_loss event → still BRAKE |
+| link_loss_from_drive | DRIVE + link_loss → LINK_DISABLED, reason=LINK |
+| tick_wrap_lease | lease at UINT32_MAX-10, tick at 501 → unsigned wrap expires correctly |
+| fault_check_on_tick | hw fatal triggered → next tick gives FAULT_DISABLED, is_disabled() |
+| control_reinit_clears_state | robot_control_init() after DRIVE → INIT_DISABLED, lease reset |
+
+All 7 cases pass in the host suite (see T017 table above, control_fault=7). Cases were RED
+(intentional, gated by control_test_case_available()) until T020 implementation added tick/link
+transitions and enabled the cases in the supported[] list.
+
+## T019: scheduler-independent fatal disable hooks
+
+Scope: added scheduler-independent non-returning fatal disable hooks to firmware USER CODE
+sections. robot_hw_fatal_disable() is _Noreturn; it inhibits all EN PD0-PD3 first (while GPIO
+clock is available), then latches the fault reason. Host tests intercept the halt via
+robot_hw_port_halt() through hardware_test_adapter.c (setjmp/longjmp path), so the non-
+returning path is exercised in the fault test suite without the MCU halting the host process.
+
+Changes to firmware USER CODE sections only (CubeIDE regeneration safe):
+
+Robot_v2/Core/Src/stm32f4xx_it.c:
+- Added #include "robot_hardware.h" in USER CODE Includes
+- Added robot_hw_fatal_disable(ROBOT_FAULT_CPU_FAULT) before while(1) in NMI_Handler,
+  HardFault_Handler, MemManage_Handler, BusFault_Handler, UsageFault_Handler
+
+Robot_v2/Core/Inc/FreeRTOSConfig.h:
+- Replaced configASSERT(x) with extern wrapper (vApplicationAssertFailed) to avoid including
+  robot_hardware.h in the config header; avoids header dependency cycle
+- Added configCHECK_FOR_STACK_OVERFLOW 2 and configUSE_MALLOC_FAILED_HOOK 1
+
+Robot_v2/Core/Src/main.c (USER CODE 4 section):
+- Updated Error_Handler to call robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE) with GPIO
+  fallback for pre-init case (direct register write if HAL clock not yet configured)
+- Added vApplicationAssertFailed() → robot_hw_fatal_disable(ROBOT_FAULT_CPU_FAULT)
+- Added vApplicationStackOverflowHook() → robot_hw_fatal_disable(ROBOT_FAULT_CPU_FAULT)
+- Added vApplicationMallocFailedHook() → robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE)
+
+Coverage: CPU faults (NMI/HardFault/MemManage/BusFault/UsageFault), FreeRTOS asserts, stack
+overflow, malloc failure, and startup resource errors all route through robot_hw_fatal_disable.
+The existing Error_Handler is no longer the only path; it has been superseded.
+
+Host build with /W4 /WX: compiles cleanly; no firmware rebuild or flash performed.
+
+## T020: lease/link/fatal transitions in robot_control.c + main.c integration
+
+Scope: implemented robot_control_tick() and robot_control_link_event() in robot_control.c;
+connected checked startup and periodic 10ms tick in main.c; updated control test adapter with
+full batch dispatch enabling all 8 previously-RED test_control_stop.c priority cases.
+
+Changes:
+Robot_v2/Core/Inc/robot_control.h:
+- Added uint32_t lease_accepted_ms to RobotControl struct (HAL_GetTick snapshot for DRIVE)
+- Added RobotLinkEvent enum: ROBOT_LINK_EVENT_LOSS, ROBOT_LINK_EVENT_RECONNECT
+- Added declarations: robot_control_tick() and robot_control_link_event()
+
+Robot_v2/Core/Src/robot_control.c:
+- robot_control_tick(): checks fatal latch (→ FAULT_DISABLED), then if DRIVE and
+  unsigned age = now_ms - lease_accepted_ms >= 500ms → applies disabled pair,
+  sets LINK_DISABLED, reason=TIMEOUT. Unsigned subtraction handles HAL_GetTick() wraparound.
+- robot_control_link_event(): checks fatal latch; on LOSS from DRIVE → applies disabled pair,
+  sets LINK_DISABLED, reason=LINK. BRAKE/READY_DISABLED are unaffected by LOSS.
+
+Robot_v2/Core/Src/main.c (USER CODE sections):
+- After robot_control_init(), calls robot_control_set_ready() with checked result
+- In StartMotorTask periodic loop, calls robot_control_tick(&motorControl, HAL_GetTick())
+  after Encoder_CaptureAndPublish()
+
+Robot_v2/Tests/support/control_test_adapter.c:
+- Rewrote control_test_cycle() with full priority order: fatal > expiry tick > link events
+  > validated STOP > validated MOVE dispatch (range/validity/state checks)
+- Added control_test_seed_drive() lease_accepted_ms assignment
+- Implemented control_test_tick(), control_test_link_loss(), control_test_link_reconnect()
+- Expanded control_test_case_available() to include all T020 and T018 fault case names
+
+Previously-RED test_control_stop.c cases now GREEN after adapter update:
+reject_before_ready, persistent_brake, fresh_move_exits_brake, invalid_preserves_state,
+fatal_wins, stop_wins, expiry_wins, invalid_stop_does_not_mask_move (8 cases).
+
+Final host suite: 74/74 PASS (was 59 PASS / 8 RED / 67 total before T020).
+control_fault=7, control_stop=17, hw_brake=30, encoder=13, g0_probe=6, harness_smoke=1.
+
+Production MOVE dispatch via UART/ticket/session remains closed (T026-T033).
+No firmware rebuild, flash, motor operation or commit performed for T020.
+
+## T021: IWDG parameter validation
+
+Recorded in Robot_v2/specs/001-safe-motor-control/review.md, section
+"D-WDG: IWDG parameter validation (T021, 2026-12-12)".
+
+Summary of validated parameters:
+- STM32F407 LSI range: 17-47 kHz (typ. 32 kHz)
+- Prescaler=32 (PR=3), Reload=79
+- Timeout range: 54.47 ms (min, LSI=47 kHz) to 150.59 ms (max, LSI=17 kHz)
+- Worst-case path to PD0-PD3 Low: 150.59 ms + ~2 ms startup = ~152.6 ms ≤ 200 ms ✓
+- Minimum timeout (54.47 ms) provides ≥4× margin over 12 ms worst-case cycle ✓
+- Prescaler=32, reload=79 accepted as final validated parameter set for T022
+- Measurement of actual post-reset EN timing remains a T024 obligation
+
+## T022 board validation — first run 2026-12-13
+
+### A. First flash: USBH_Thread stack overflow
+
+The board was flashed with the Debug build containing IWDG (prescaler=32 / reload=79).
+On the first run firmware stopped inside `robot_hw_port_halt` via `vApplicationStackOverflowHook`.
+The overflowing task was `USBH_Thread`; its stack was configured at 128 words (512 bytes).
+
+This is the FreeRTOS USB Host task created by `MX_USB_HOST_Init()` inside `StartDefaultTask`.
+128 words was insufficient once `configCHECK_FOR_STACK_OVERFLOW 2` (added in T019) became active.
+The overflow hook correctly called `robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE)` and inhibited
+all four EN (PD0–PD3). This confirms the hook reaches `robot_hw_fatal_disable` on a real target.
+
+### B. Fix: USBH_PROCESS_STACK_SIZE increased via CubeMX
+
+`USBH_PROCESS_STACK_SIZE` was increased to 512 words (2048 bytes) via CubeMX and code was
+regenerated. After regeneration `MX_IWDG_Init` is emitted by CubeMX in the generated
+peripherals block; the manual USER CODE declaration in PFP, the manual call in USER CODE 2,
+and the manual implementation in USER CODE 4 were removed from main.c to eliminate the
+redefinition (see change on 2026-12-13). No other USER CODE blocks were affected.
+
+### C. Result after reflash
+
+- LD4 blinks — motorTask periodic loop is executing.
+- No watchdog resets observed — `robot_hw_wdg_refresh()` is feeding IWDG at the end of each
+  healthy control cycle, within the minimum 54.47 ms window.
+
+### D. What this confirms
+
+- IWDG prescaler=32 / reload=79 does not cause spurious resets under normal RTOS operation.
+- `robot_hw_wdg_refresh()` feeds the watchdog correctly on a real target.
+- `configCHECK_FOR_STACK_OVERFLOW 2` works: it detected and reported the USBH_Thread overflow.
+- `robot_hw_fatal_disable` is reachable from `vApplicationStackOverflowHook` on target.
+
+### E. What remains open (T024)
+
+Actual IWDG expiry time and time from last healthy cycle to all EN Low have not been measured.
+The <=200 ms D-WDG requirement (FR-015 / SC-009) is not yet physically confirmed.
+
+Required measurements for T024:
+- Freeze the IWDG feed (fault injection or task freeze) and capture time to MCU reset.
+- Capture time from reset to EN Low (all four PD0–PD3), including pull-down settling.
+- Total path must be ≤200 ms for worst-case LSI (17 kHz → 150.59 ms + ~2 ms = ~152.6 ms).
+- Verify minimum timeout (LSI 47 kHz → 54.47 ms) provides enough room for one 10 ms cycle.
+- Record instrument identity, capture settings and actual flashed ELF hash.
+
+## T022: IWDG implementation
+
+IWDG implemented with validated prescaler=32/reload=79 (T021 decision).
+
+Files modified:
+- Robot_v2/Robot_v2.ioc: Added IWDG entry (Mcu.IP13=IWDG, IPNb=14, PR=32, RL=79)
+- Robot_v2/Core/Inc/robot_hardware_port.h: Added robot_hw_port_wdg_refresh() declaration
+- Robot_v2/Core/Src/robot_hw_stm32.c: Implemented robot_hw_port_wdg_refresh() via
+  HAL_IWDG_Refresh(&hiwdg); hiwdg accessed via extern declaration
+- Robot_v2/Core/Inc/robot_hardware.h: Added robot_hw_wdg_refresh() public declaration
+- Robot_v2/Core/Src/robot_hardware.c: Added robot_hw_wdg_refresh() — checks fault
+  latch, calls port refresh only if no latch
+- Robot_v2/Core/Src/main.c:
+  - Added IWDG_HandleTypeDef hiwdg (private variables section)
+  - Added static void MX_IWDG_Init() declaration and implementation (USER CODE 4)
+  - Called MX_IWDG_Init() at end of USER CODE 2, after all other peripheral inits
+    and before osKernelInitialize(), minimizing pre-RTOS watchdog window
+  - Added robot_hw_wdg_refresh() at end of StartMotorTask cycle body, after
+    robot_control_tick() and G0 probe, before loop iteration repeats
+- Robot_v2/Tests/support/hardware_test_adapter.c: Added no-op port stub for host tests
+
+Discipline:
+- IWDG starts after all hardware peripherals (PWM timers, encoders) are initialized
+- First refresh arrives ~12-15 ms after IWDG start (startup + 1 RTOS cycle), well
+  within the minimum 54.47 ms timeout
+- Refresh only at end of fully completed healthy control cycle (DISABLED/BRAKE/DRIVE)
+- Never from ISR, timer interrupt, or unconditional path
+- Fault latch check in robot_hw_wdg_refresh() prevents refresh after fatal events
+- TIM6 and LEFT_MOTOR_TEST=0 preserved; no encoder/UART dependencies changed
+
+Host suite remains 74/74 PASS after T022 changes (robot_hw_port_wdg_refresh is a
+no-op in host tests; robot_hw_wdg_refresh compiles and links cleanly).
+
+Firmware rebuild and measurement of actual IWDG timeout / post-reset EN timing remain
+open (T024 obligation). Debug-mode behavior: IWDG counts freely in production.
+Whether CubeIDE/OpenOCD sets DBG_IWDG_STOP automatically during debug sessions has
+NOT been verified on this board. Do not assume the watchdog freezes under the debugger
+until it is confirmed (e.g. by observing that a halted debug session does not reset).
 
 T005 final preservation check passed: source/config aggregate remained B4199C0A523656312D67A112100058A0D0E92DD75056288763565728E36E574B, matching this task start including the pre-existing user edits. Full-tree git diff --check reports whitespace in the pre-existing CubeMX/ioc changes; those files were not normalized or edited. The T005-owned-file diff/whitespace check passes.

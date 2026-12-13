@@ -97,3 +97,106 @@ by this review; its existing working-tree modification predates this operation.
 
 
 Approved requirement review: 16/16 quality criteria checked; these markers describe requirements quality only. No implementation task or physical test was checked off. Constitution v2.0.0 remains compatible: watchdog reset selects DISABLED, emergency inhibit outranks staged timer changes, and normal healthy BRAKE policy is unchanged.
+
+## D-WDG: IWDG parameter validation (T021, 2026-12-12)
+
+Requirement (FR-015, D-WDG): all EN PD0–PD3 must go Low within <=200 ms of the last completed
+healthy control cycle (including normal DISABLED state), accounting for the full IWDG timeout,
+MCU reset, startup sequence, and GPIO output confirmation. This includes the hang-recovery path
+(IWDG fires when no refresh reaches the end of a healthy cycle). The 200 ms target is not
+weakened by this analysis; it bounds the worst-case path, not a typical or favorable case.
+
+### STM32F407 LSI clock characteristics
+
+Source: STM32F407xx datasheet, electrical characteristics table (RC oscillator parameters).
+
+| Parameter | Min  | Typ  | Max  |
+|-----------|------|------|------|
+| LSI freq  | 17 kHz | 32 kHz | 47 kHz |
+
+The LSI oscillator is independent of the main clock tree; it runs during IWDG operation and
+is not affected by PLL configuration or clock prescalers.
+
+### IWDG timeout formula
+
+    t_IWDG = (RL + 1) × PR_divider / f_LSI
+
+Where PR_divider is the actual divisor: PR=0 → ÷4, PR=1 → ÷8, PR=2 → ÷16, PR=3 → ÷32,
+PR=4 → ÷64, PR=5 → ÷128, PR=6 → ÷256.
+
+### Candidate: PR=3 (÷32), RL=79
+
+    Counts per timeout: (79 + 1) × 32 = 2560
+
+| LSI freq | Timeout         |
+|----------|-----------------|
+| 47 kHz   | 2560/47000 ≈ **54.47 ms** (minimum — fastest LSI) |
+| 32 kHz   | 2560/32000 = **80.00 ms** (nominal) |
+| 17 kHz   | 2560/17000 ≈ **150.59 ms** (maximum — slowest LSI) |
+
+### Budget verification
+
+Worst-case time from last healthy refresh to PD0–PD3 confirmed Low:
+
+| Step | Duration |
+|------|----------|
+| IWDG timeout (worst, LSI=17 kHz) | 150.59 ms |
+| MCU reset assertion | ~0.1 ms |
+| HSI ready + PLL lock | ~0.3 ms |
+| HAL_Init + SystemClock_Config | ~0.3 ms |
+| MX_GPIO_Init (PD0–PD3 output low confirmed) | <0.1 ms |
+| **Total worst case** | **~151.3 ms** |
+
+Margin against 200 ms target: ~48.7 ms. The PD0–PD3 lines are also held Low by external
+pull-down resistors during the MCU reset assertion, so the electrical state is Low before
+firmware confirms it. The budget above is conservative in treating firmware startup as the
+gate; the electrical gate is earlier.
+
+Minimum timeout: 54.47 ms. Normal control cycle is 10 ms nominal. With FreeRTOS 1 ms tick
+and conservative 2 ms scheduling jitter, worst-case inter-refresh interval is ~12 ms.
+Minimum timeout / worst-case interval ≈ 4.5×. Normal operation provides ample refresh margin.
+
+### Refresh discipline
+
+Refresh must occur only at the end of a fully completed healthy control cycle, including
+DISABLED state. Specifically:
+- Refresh after robot_control_tick() returns without fault, in the same StartMotorTask
+  periodic iteration that completes without branching to an error path.
+- Never from a separate ISR, timer interrupt, or unconditional feed path.
+- Never when the cycle was preempted or terminated early.
+- Refreshing during BRAKE is valid: the control cycle completed, BRAKE is a healthy state.
+
+This discipline ensures IWDG timeout fires within one or two unhealthy cycles after the last
+confirmed healthy iteration, bounding the hang-recovery window.
+
+### Debug mode behavior
+
+By default on STM32F407, the IWDG counter runs freely even when the CPU is halted by the
+debugger. DBGMCU_APB1_FZ.DBG_IWDG_STOP can be set by the debug tool (CubeIDE/OpenOCD sets
+it via launch configuration) to freeze IWDG during a breakpoint halt, preventing spurious
+resets during debugging sessions. The firmware does not set this bit; it is a tool-side
+option. Production behavior (no tool attached): IWDG counts freely and will reset the MCU if
+the cycle hangs — which is the intended safety behavior.
+
+### Reset reason identification
+
+After an IWDG reset, RCC_CSR.IWDGRSTF is set and readable until cleared by software. This
+distinguishes IWDG resets from POR, software reset, and BOR events, supporting post-reset
+diagnostics. robot_hw_init() should check RCC_CSR and latch the reason before clearing flags
+(T022 implementation obligation).
+
+### Parameter decision
+
+**Prescaler=32, reload=79 is accepted as the validated IWDG parameter set.**
+
+- Worst-case electrical EN disable: ~151.3 ms ≤ 200 ms ✓
+- Minimum timeout (54.47 ms) provides ≥4× safety margin over 12 ms inter-refresh budget ✓
+- Normal timeout (80 ms at 32 kHz) provides comfortable operational margin ✓
+- Reset+startup overhead is <2 ms and does not compress the 200 ms budget significantly ✓
+- No existing <=100 ms fatal-disable requirement is weakened: robot_hw_fatal_disable() runs
+  immediately on detected fault without waiting for IWDG; the IWDG covers the undetected-hang
+  path that fatal disable cannot reach ✓
+
+Measurement of actual post-reset EN timing against the 200 ms target remains a T024
+obligation. This analysis validates the parameter choice; it does not replace physical
+measurement of the full timeout+reset+EN delay on hardware.

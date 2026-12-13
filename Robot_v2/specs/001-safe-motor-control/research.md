@@ -162,3 +162,28 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
 Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
 10 Hz MOVE/telemetry, ticket100 ms, lease500 ms и полный G2 сохраняются.
+
+## E-UIF-20261102: authorized bounded peripheral polling
+
+Affected rule: Constitution II prohibits busy loops in control paths. The maintainer
+explicitly directed on2026-11-02 that immediate UIF confirmation be replaced by a
+bounded wait inside the remaining original1ms pair-stage budget, preserving fatal
+disable and without resetting the start for each wheel. This user instruction
+authorizes this narrow exception, not a general relaxation of control-loop timing.
+
+Scope: only post-UG peripheral confirmation in shared robot_hw_wait_uif. Risks:
+control CPU occupancy and increased call-stack depth. Compensation: same DWT
+deadline across both wheels, no IRQ mask/HAL delay/RTOS lock, per-sample fatal and
+time checks, disabled outputs throughout staging, fail closed on absent/late UIF,
+counter stall and finite read cap, and motorTask stack1024B after static analysis.
+The first-failure diagnostic is retained. Runtime stack/heap and physical timing
+remain separate acceptance gates. No watchdog completion or powered release claim.
+
+Evidence: ST confirmed the immediate-check problem in
+[driver issue31](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/issues/31).
+Their [HAL initialization fix](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/commit/43edf38f6974481fea9692afc5afc06f060d6df7)
+uses URS handling; this project instead keeps required UIF confirmation and does
+not patch vendor code. Exact CPU-cycle propagation delay is not specified here.
+Remove the exception when a validated non-polling confirmation mechanism replaces
+it, or when the maintainer explicitly revises this requirement. Until then it is
+limited to this bounded port handshake; other busy-wait control paths stay prohibited.
