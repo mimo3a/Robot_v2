@@ -8,8 +8,9 @@ What it prints:
 - for each PWM (pulse-width modulation) line: when a new PWM pattern starts,
 - the left/right difference for each paired PWM change,
 - all EN (driver enable pin) edges for both wheels,
-- safety checks: forward and reverse of one wheel never high together,
-  and the two EN pins of one wheel always switch together,
+- start-up windows: all 8 lines read High while the MCU is in reset,
+- safety checks outside those windows: forward and reverse of one wheel never
+  high together, and the two EN pins of one wheel always switch together,
 - the level of every line at the end of the capture.
 
 Channel wiring used for the T016 G0 captures (given by the project owner):
@@ -124,18 +125,61 @@ def pattern_starts(edges, rate):
     return out
 
 
-def high_overlap(edges_a, edges_b):
-    """Total samples where both lines are high at the same time."""
+def high_overlap(edges_a, edges_b, skip=()):
+    """Total samples where both lines are high at the same time.
+
+    Time inside the ranges in skip (start-up windows) is not counted.
+    """
     events = sorted([(s, 0, l) for s, l in edges_a] + [(s, 1, l) for s, l in edges_b])
-    state = [0, 0]
+    state = [1 - edges_a[0][1] if edges_a else 0, 1 - edges_b[0][1] if edges_b else 0]
     total = 0
     last = 0
     for sample, which, level in events:
         if state[0] and state[1]:
-            total += sample - last
+            total += sample - last - sum(max(0, min(b, sample) - max(a, last)) for a, b in skip)
         state[which] = level
         last = sample
     return total
+
+
+def all_high_windows(edges, capture_end):
+    """Start-up windows: from all 8 lines High at once until all 8 are Low again.
+
+    This happens when the MCU (microcontroller) is in reset or has not yet set up
+    its pins: the pins float, and the analyzer reads a floating input as High.
+    The window lasts until the firmware has set every pin Low. The firmware never
+    drives all 8 lines High together, so such a window is reported on its own and
+    left out of the drive-overlap check below.
+    The analyzer cannot tell a floating pin from a driven one.
+    """
+    events = sorted((s, c, l) for c in range(8) for s, l in edges[c])
+    state = [0] * 8
+    for c in range(8):  # Level before the first edge is the opposite of that edge.
+        if edges[c]:
+            state[c] = 1 - edges[c][0][1]
+    windows = []
+    start = 0 if all(state) else None
+    # The 8 lines do not rise in exactly the same sample, so the window starts
+    # at the first line that rises after a moment when all lines were Low.
+    first_rise = 0
+    for sample, c, level in events:
+        if not any(state) and level == 1:
+            first_rise = sample
+        state[c] = level
+        if all(state) and start is None:
+            start = first_rise
+        elif not any(state) and start is not None:
+            windows.append((start, sample))
+            start = None
+    if start is not None:
+        windows.append((start, capture_end))
+    return windows
+
+
+def without_windows(edges, windows, margin):
+    """Drop edges that lie inside a start-up window or within margin samples of it."""
+    return [(s, l) for s, l in edges
+            if not any(a - margin <= s <= b + margin for a, b in windows)]
 
 
 def main(path):
@@ -150,10 +194,13 @@ def main(path):
     print(f"File: {path}")
     print(f"Sample rate: {rate} Hz (one sample = {1e6 / rate:.2f} us)")
 
-    print("\nNew PWM pattern starts (time s, pulse width us):")
+    # Pulses that begin inside a start-up window are reset effects, not PWM steps.
+    windows = all_high_windows(edges, channels[0][1])
+    print("\nNew PWM pattern starts outside start-up windows (time s, pulse width us):")
     starts = []
     for c in range(4):
-        s = pattern_starts(edges[c], rate)
+        s = [(a, w) for a, w in pattern_starts(edges[c], rate)
+             if not any(x <= a <= y for x, y in windows)]
         starts.append(s)
         print(f"  {NAMES[c]}: " + ", ".join(f"{to_s(a):.6f}s/{to_us(w):.1f}us" for a, w in s))
 
@@ -173,11 +220,19 @@ def main(path):
     for c in (4, 6):
         print(f"  {NAMES[c]}: " + ", ".join(f"{to_s(s):.6f}/{l}" for s, l in edges[c]))
 
-    print("\nSafety checks:")
-    print(f"  left  forward and reverse high together: {to_us(high_overlap(edges[0], edges[1])):.1f} us")
-    print(f"  right PWM lines high together:          {to_us(high_overlap(edges[2], edges[3])):.1f} us")
-    print(f"  left  EN pins PD2/PD3 switch together:  {edges[4] == edges[5]}")
-    print(f"  right EN pins PD0/PD1 switch together:  {edges[6] == edges[7]}")
+    print("\nStart-up windows: all 8 lines High, until all are Low again (see all_high_windows):")
+    for a, b in windows:
+        print(f"  {to_s(a):.6f}s to {to_s(b):.6f}s, length {to_us(b - a):.1f} us")
+    if not windows:
+        print("  none")
+
+    # Edges inside a start-up window belong to the reset itself.
+    clean = [without_windows(e, windows, 0) for e in edges]
+    print("\nSafety checks (outside the start-up windows):")
+    print(f"  left  forward and reverse high together: {to_us(high_overlap(edges[0], edges[1], windows)):.1f} us")
+    print(f"  right PWM lines high together:          {to_us(high_overlap(edges[2], edges[3], windows)):.1f} us")
+    print(f"  left  EN pins PD2/PD3 switch together:  {clean[4] == clean[5]}")
+    print(f"  right EN pins PD0/PD1 switch together:  {clean[6] == clean[7]}")
 
     print("\nEnd of capture:")
     for c in range(8):

@@ -46,7 +46,7 @@
 - [X] T013 [P] [US1] Добавить Robot_v2/Tests/test_hw_brake.c с различием pending/applied CCR: inhibit перед сменой выходов, commit low до EN, безопасный выход из BRAKE, отсутствие opposing drive и fatal перед re-enable; проверить, что CCR=0 само по себе не доказывает committed low; добавить модель <=1 ms physical-stage skew для парных обновлений и немедленного PD0–PD3 inhibit при fault без ожидания второй timer stage.
 - [X] T014 [US1] Реализовать DISABLED и BRAKE в Robot_v2/Core/Src/robot_hardware.c по contracts/hardware.md, сохранив текущие TIM1/TIM3 PWM и распиновку: disabled EN low, normal brake оба inputs low после commit и EN high, без reverse-drive braking; любые re-enable проверяют fatal latch.
 - [X] T015 [US1] Реализовать STOP/readiness в Robot_v2/Core/Src/robot_control.c; отдельный zero-demand BRAKE без автоматического timeout, reset/fatal дают DISABLED; интегрировать USER CODE Robot_v2/Core/Src/main.c без движения в normal build, LEFT_MOTOR_TEST оставить 0, диагностические действия не делать владельцами PWM.
-- [ ] T016 [US1] Разделить software atomic pair acceptance и физические timer commits в Robot_v2/Core/Inc/robot_hardware.h и Robot_v2/specs/001-safe-motor-control/contracts/hardware.md; реализовать и измерить утверждённый physical PWM/EN skew <=1 ms по FR-016 на реальных сигналах, не только timestamps CCR, без обещания механической одновременности; аварийный inhibit всех PD0–PD3 не ждёт timer sync; не обещать одинаковые фронты без доказательств.
+- [X] T016 [US1] Разделить software atomic pair acceptance и физические timer commits в Robot_v2/Core/Inc/robot_hardware.h и Robot_v2/specs/001-safe-motor-control/contracts/hardware.md; реализовать и измерить утверждённый physical PWM/EN skew <=1 ms по FR-016 на реальных сигналах, не только timestamps CCR, без обещания механической одновременности; аварийный inhibit всех PD0–PD3 не ждёт timer sync; не обещать одинаковые фронты без доказательств.
 
   T016 progress 2026-12-13: raw .sal files decoded by Robot_v2/Tools/sal_t016.py.
   Worst paired PWM skew across both runs: 7.5 us + 0.5 us sample resolution = 8 us.
@@ -58,8 +58,14 @@
   Still open: fault-origin-to-EN-Low latency (in Session 12 EN was already Low from
   the normal inhibit before the fault hook fired; that trace cannot show the fault
   moment — see T023 design note below), injected staging overrun on target, flashed
-  ELF identity, analyzer logic threshold. Checkbox remains with the project owner.
-  G0 probe ELF built before 2026-12-13 IWDG/USBH changes; rebuild before next capture.
+  ELF identity, analyzer logic threshold.
+  T016 closed 2026-12-13 by the project owner. Repeat captures (Sessions 21/22) with
+  the rebuilt G0 image SHA256 9ad3a738... gave the same 7.0-7.5 us paired PWM skew.
+  The High level on all lines before Resume/after reset is undriven pins seen by the
+  analyzer; driver EN inputs have 26 kOhm pull-downs (all four measured).
+  Carried to T023/T024 (not shown by these traces): "emergency inhibit does not wait
+  for timer sync" on target (code/host evidence only so far), fault-origin-to-EN-Low
+  latency, staging-overrun injection on target. Analyzer threshold stays unrecorded.
 - [X] T017 [US1] Проверить host state/adapter suite и доступные G0 EN/PWM/reset traces; записать <=100 ms brake onset и фактический skew либо unrun в Robot_v2/specs/001-safe-motor-control/validation.md. До измерительного подтверждения согласованного1 ms лимита полную приёмку не закрывать.
 
 ## Фаза 4 — Защита и независимое восстановление (US3, P1)

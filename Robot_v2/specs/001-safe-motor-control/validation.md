@@ -25,7 +25,7 @@ are attributed separately. Current task checkbox state is authoritative.
 | T013 | COMPLETE: hardware staging scenarios and trace oracle authored |2 model checks PASS;8 implementation scenarios explicitly RED; no physical brake/skew acceptance |
 | T014 | COMPLETE: shared hardware staging and STM32 port |15/15 hardware tests PASS; strict ARM compile and separate link PASS; not called by main, no physical brake/skew acceptance |
 | T015 | COMPLETE: STOP/readiness and disabled-only main integration |9 control cases PASS;8 future cases RED; ARM compile/scratch link PASS; fresh headless CubeIDE build not established, physical acceptance open |
-| T016 | OPEN (owner decision): raw G0 traces decoded and assessed 2026-12-13 | All paired PWM changes 7.0-7.5 us apart, EN pairs in the same sample (< 0.5 us), 0 us opposing drive; limit 1 ms PASS for measured stages. Fault-origin latency and target staging-overrun injection not measured; flashed ELF hash and analyzer threshold unrecorded. See measurements/t016-g0.md |
+| T016 | COMPLETE (closed by owner 2026-12-13): raw G0 traces decoded and assessed, repeated with known image 9ad3a738... | Four runs: all paired PWM changes 7.0-7.5 us apart, EN pairs in the same sample (< 0.5 us), 0 us opposing drive; limit 1 ms PASS for measured stages. Fault run now ends in an IWDG reset 70 ms after the last EN edge. All 8 lines read High during MCU reset/before Resume: undriven pins seen by the analyzer; driver EN inputs have 26 kOhm pull-downs (all four measured). Fault-origin latency, target staging-overrun injection and analyzer threshold not measured. See measurements/t016-g0.md |
 | T017 | COMPLETE: host suite verified; raw G0 traces analyzed 2026-12-13 | Host 77/77 PASS after T018-T020 additions; raw skew 8 us worst case (see T016 raw trace section); physical brake onset latency unverified |
 | T018 | COMPLETE: fault/lease scenarios authored, all 7 GREEN | control_fault 7/7 PASS in host suite |
 | T019 | COMPLETE: scheduler-independent fatal disable hooks installed | ARM compile pass; hooks in stm32f4xx_it.c / FreeRTOSConfig.h / main.c USER CODE |
@@ -1047,6 +1047,26 @@ Not covered: fault-origin-to-EN-Low latency (EN was already Low from the normal
 inhibit before the fault hook ran), target staging-overrun injection, right-first
 commit order, CPU load variation, powered operation. Flashed ELF hash and analyzer
 threshold were not recorded. The T016 checkbox is left to the project owner.
+
+Repeat 2026-12-13 with a known image (Sessions 21 normal / 22 fault): G0 image rebuilt
+by build_g0_pair_probe.py (manifest PASS), SHA256 9ad3a73841982d6735ed2ca098ece34cb2d5e8b813f17b14a4f02098c5570d06,
+with IWDG and the 512-word USBH stack. Flashed by the user through the "Robot_v2 G0
+Probe" launch (program path = that file; download and verify complete); file hash
+unchanged after the captures. Debugger "Suspend watchdog counters while halted" = Enable.
+- Paired PWM differences 7.0-7.5 us in both runs; EN left/right in the same sample;
+  EN pairs always together; 0 us forward/reverse overlap.
+- Fault run: all EN Low at step 10 inhibit (4.524568 s); 70.2 ms later the IWDG resets
+  the MCU (all lines High for 2.4-2.9 ms, then all Low to capture end). The halted
+  fatal path stops IWDG refresh, as designed. After the reset g0Probe reads all zero.
+- Observation: all 8 lines, including all EN, read High during MCU reset and before GPIO set-up
+  (Session 21 start, Session 22 start and after the IWDG reset). Probably floating pins
+  read as High by the analyzer. The user confirmed that the High lasted until Resume
+  (MCU stopped before MX_GPIO_Init), and that the analyzer is the only load on these
+  lines. Driver modules measured unpowered: all four EN inputs about 26 kOhm to GND and
+  open to VCC (pull-down on the module), so an undriven EN stays Low at the driver.
+  Optional final check: about 0 V on EN with module logic power on, before Resume.
+- Tools/sal_t016.py now reports these start-up windows separately and excludes them
+  from the overlap and EN-pair checks; the earlier Session 11/12 results are unchanged.
 
 ## T017: host state/adapter suite verification
 
