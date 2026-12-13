@@ -32,8 +32,9 @@ are attributed separately. Current task checkbox state is authoritative.
 | T020 | COMPLETE: lease/link/fatal transitions implemented and tested | Host 74/74 PASS including 8 previously RED control_stop cases |
 | T021 | COMPLETE: IWDG parameters validated | LSI analysis documented in review.md; prescaler=32/reload=79 accepted |
 | T022 | COMPLETE: IWDG implemented and confirmed feeding on board | CubeMX-generated MX_IWDG_Init after regeneration; USBH_Thread overflow fixed (512 words); LD4 blinks, no resets; timeout measurement open (T024) |
-| T023 | OPEN: preparation done 2026-12-13, board measurement pending (T024) | Fault-injection image (builder profile fi) with PE7 marker, 5 scenarios + G0 staging fault; host fault_inject 10/10, suite 87/87 PASS; normal/G0 images contain no fault-injection symbols |
-| T024–T049 | OPEN | No completion inferred |
+| T023 | COMPLETE (closed by owner 2026-12-13): fault-injection image prepared; board results under T024 | Fault-injection image (builder profile fi) with PE7 marker, 5 scenarios + G0 staging fault; host fault_inject 10/10, suite 87/87 PASS; normal/G0 images contain no fault-injection symbols |
+| T024 | COMPLETE (closed by owner 2026-12-13): G0 fault-injection board runs recorded | Hang (freeze, IRQ-off, missing refresh): MCU reset 80.1-80.2 ms and EN driven Low <= 82.7 ms after the last healthy cycle (limit 200 ms); detected fatal: EN Low 0.5 us after the marker, PWM untouched (limit 100 ms); staging fault: no right PWM or EN after the marker; healthy DISABLED 5.000 s without reset. Reset reason confirmed IWDG (RCC CSR IWDGRSTF=1 after clearing). One board, room temperature; LSI min/max not measured |
+| T025–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1103,6 +1104,59 @@ What exists now:
 Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
 (<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
 32/79 stays a candidate until those measurements.
+
+## T024: G0 fault-injection board runs 2026-12-13
+
+Image: Tests/build/g0-pair-probe/fi/Robot_v2_FAULT_INJECT.elf, SHA256
+53f619c29104b3b7431f561f6b11ccecd8e1577957d0ab2b6071345916448496 (T023 build, file
+unchanged at analysis time), flashed by the user with the "Robot_v2 Fault Inject"
+launch. Motor power disconnected. Analyzer 2 MS/s (0.5 us); wiring as in
+Tests/target/FAULT_INJECTION.md (D1 = PE7 marker instead of PE11). Board reset before
+each run. Analysis: Robot_v2/Tools/sal_t024.py (new), reset windows from sal_t016.py.
+
+| Capture (LogicAnaliz/) | Scenario | Result |
+|------------------------|----------|--------|
+| Sesion31Healthy.sal | 1 healthy DISABLED | PE7 High 3.765048-8.764714 s = 5.000 s; no reset, EN Low throughout. Debugger after run: state 5 (DONE), refresh_count 1880 = cycle 1880 |
+| Session 32 fi-freeze.sal | 2 task freeze | EN High at marker; MCU reset 80.193 ms after marker; EN driven Low again 82.639 ms after marker |
+| Session 33 fi-irqoff.sal | 3 IRQ-off | EN High at marker; reset 80.126 ms; EN Low 82.573 ms |
+| Session 34 fi-norefresh.sal | 4 missing refresh | EN High at marker; reset 80.220 ms; EN Low 82.667 ms |
+| Session 35 fi-fatal.sal | 5 detected fatal | EN High at marker; all EN Low 0.5 us after marker (one sample). Both PWM lines kept running (700 pulses each) until the IWDG reset 70.088 ms later: the disable did not touch or wait for TIM1/TIM3 |
+| Session 36 fi-staging.sal | G0 run_fault=1 | EN already Low from the step 10 inhibit (8 us before the marker); after the marker no right PWM pulse and no EN enable; reset 70.228 ms later |
+
+File SHA256: Sesion31Healthy 4c0e706f9daed29e119bad974c196177275b9b5deb86506245a8b8534308da13,
+32 4ade1bb0492eff19c89cf675265d1fcf50fdba6a6c8e3b8e4bcf7fac4c772b20,
+33 54bf846e738d009b54b42e895e95ac218d633ac823b1c7390a88ecc530f7de3d,
+34 35efd8c69fc0d74564061054c166100819e44211cc5a081d27e92bded7eba2f0,
+35 00aebcb2fd6b66063e6a4782ac02b98eae2a330492b27de524ee82c61c83e54d,
+36 a60074e3e702b22a717f85bb235e2d4722185756e0101437b546cac4ff3d9af2.
+(The first attempts of 32-34 were made without a board reset after run 31, so nothing
+was armed; they were re-recorded with a reset. Each scenario runs once per reset.)
+
+How the hang numbers are read: the marker rises right after the last healthy cycle's
+refresh. During the reset the pins float and the analyzer shows them High, so the
+"EN Low" time is when the restarted firmware drives EN Low (about 2.4 ms after the
+reset). The driver modules see Low already at the reset (26 kOhm pull-downs measured
+on all four EN inputs), so the real disable is at the reset time, 80.1-80.2 ms.
+Both values are far below 200 ms (FR-015/SC-009) and the fatal value far below 100 ms
+(FR-008/SC-002 single run, not the 20 runs SC-002 asks for).
+
+Derived: IWDG timeout on this board about 80.2 ms (fatal runs: 70 ms after a fault
+that came about 10 ms after the last refresh). With prescaler 32 / reload 79 that is
+an LSI (low-speed internal oscillator) of about 31.9 kHz, near the 32 kHz nominal.
+Reset reason (user check, same image, scenario 2 task freeze, no analyzer): RCC CSR
+read in the debugger SFR view. Before the run the flags were cleared with RMVF:
+CSR = 0x00000003 (only LSION/LSIRDY). After the run and the reset:
+CSR = 0x24000003, i.e. bit 29 (IWDGRSTF, named WDGRSTF in the CubeIDE register view) = 1
+and bit 26 (PINRSTF, named PADRSTF) = 1; WWDG, software, power-on, brown-out and
+low-power flags = 0. PINRSTF is expected together with an IWDG reset, because an
+internal reset also pulls the NRST pin Low. So the reset was caused by the IWDG.
+Note: the firmware never clears these flags, so they collect across resets until RMVF
+or power-off; clear them before each check.
+
+Not covered: LSI min/max over temperature and other boards (T021 worst case 151 ms),
+powered load and the 20-repeat statistics of SC-002/SC-009.
+32/79 is supported by this measurement but its worst-case margin still rests on the
+T021 calculation.
 
 ## T017: host state/adapter suite verification
 

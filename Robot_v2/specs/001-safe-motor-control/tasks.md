@@ -78,7 +78,7 @@
 - [X] T020 [US3] Подключить checked startup ресурсов и единственный периодический 10 ms control owner в Robot_v2/Core/Src/main.c; реализовать lease/link/fatal transitions в Robot_v2/Core/Src/robot_control.c, сохраняя inhibited startup и BRAKE при обычной потере link; production MOVE пока закрыт.
 - [X] T021 [US3] Проверить проектный выбор IWDG по согласованному FR-015 в Robot_v2/specs/001-safe-motor-control/review.md: все EN PD0–PD3 Low <=200 ms от последнего завершённого исправного control cycle, включая штатный DISABLED; учесть весь timeout/reset/output delay, external pull-downs и отсутствие feed без прогресса. Prescaler32/reload79 — кандидат; рассчитать применимые LSI min/max, startup/refresh minimum, максимальное отключение и debug/reset behavior до выбора параметров, без ослабления100 ms после detected fatal fault.
 - [X] T022 [US3] После доказанного выбора параметров T021 реализовать IWDG в Robot_v2/Robot_v2.ioc, Robot_v2/Core/Src/main.c и Robot_v2/Core/Src/robot_hardware.c по FR-015: refresh в конце того же исправного завершённого control cycle, включая DISABLED, без ISR/стороннего unconditional feed; запуск до DRIVE/BRAKE, reset держит PD0–PD3 Low внешними pull-downs, normal debug не freeze watchdog, TIM6/LEFT_MOTOR_TEST=0 сохранить. Не подставлять32/79 без проверки и не считать этот пункт выполненным от согласования требования.
-- [ ] T023 [US3] Подготовить host и G0 fault-инъекции task freeze, IRQ-off, missing refresh, исправного DISABLED и fault-during-staging в Robot_v2/Tests/test_control_faults.c, Robot_v2/Tests/target/robot_fault_injection.c и test-конфигурации Robot_v2/.cproject; доказать normal-build exclusion hooks, измерять все PD0–PD3 Low <=200 ms от последнего исправного цикла с полным IWDG/reset delay, emergency inhibit не ждёт второй timer stage;32/79 остаётся кандидатом до actual min/max checks.
+- [X] T023 [US3] Подготовить host и G0 fault-инъекции task freeze, IRQ-off, missing refresh, исправного DISABLED и fault-during-staging в Robot_v2/Tests/test_control_faults.c, Robot_v2/Tests/target/robot_fault_injection.c и test-конфигурации Robot_v2/.cproject; доказать normal-build exclusion hooks, измерять все PD0–PD3 Low <=200 ms от последнего исправного цикла с полным IWDG/reset delay, emergency inhibit не ждёт второй timer stage;32/79 остаётся кандидатом до actual min/max checks.
 
   T023 design note 2026-12-13: to measure fault-origin-to-EN-Low latency the test
   image must assert a spare GPIO pin High at the exact fault origin, so the analyzer
@@ -118,8 +118,15 @@
     .cproject was not changed). Normal and G0 images are checked to contain no
     fault-injection symbol. fi image PASS.
   - Board procedure: Robot_v2/Tests/target/FAULT_INJECTION.md. Measurement is T024.
+  Board runs 2026-12-13 (see validation.md "T024: G0 fault-injection board runs"):
+  hang scenarios reset at 80.1-80.2 ms, EN driven Low <= 82.7 ms after the last healthy
+  cycle; detected fatal: EN Low 0.5 us; healthy DISABLED 5 s without reset.
+  Reset reason confirmed as IWDG (RCC CSR IWDGRSTF=1 after clearing with RMVF).
+  T023 and T024 closed by the project owner 2026-12-13. Still open for later acceptance:
+  one board and one run per scenario (SC-002/SC-009 ask for 20), LSI worst case only by
+  the T021 calculation, no powered-load run.
 
-- [ ] T024 [US3] Выполнить host fault suite и доступные G0 fatal probes; при реализованном D-WDG — отдельные reset/hang проверки; записать время до EN low, reset reason, отличие detected-fault и hang-recovery границ, либо blocker в Robot_v2/specs/001-safe-motor-control/validation.md.
+- [X] T024 [US3] Выполнить host fault suite и доступные G0 fatal probes; при реализованном D-WDG — отдельные reset/hang проверки; записать время до EN low, reset reason, отличие detected-fault и hang-recovery границ, либо blocker в Robot_v2/specs/001-safe-motor-control/validation.md.
 - [ ] T025 [US3] Принять software checkpoint в Robot_v2/specs/001-safe-motor-control/validation.md: прежние fault/lease тесты должны пройти до MOVE integration; D-WDG уже утверждён, но реализация/измерения остаются открытым gate для заявлений о полном hang recovery, а не поводом блокировать независимые parser/host задачи или отметить IWDG выполненным.
 
 ## Фаза 5 — Неблокирующий интерфейс и парные команды (US2, P2)

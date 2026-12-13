@@ -142,14 +142,16 @@ def high_overlap(edges_a, edges_b, skip=()):
     return total
 
 
-def all_high_windows(edges, capture_end):
+def all_high_windows(edges, capture_end, min_samples):
     """Start-up windows: from all 8 lines High at once until all 8 are Low again.
 
     This happens when the MCU (microcontroller) is in reset or has not yet set up
     its pins: the pins float, and the analyzer reads a floating input as High.
     The window lasts until the firmware has set every pin Low. The firmware never
-    drives all 8 lines High together, so such a window is reported on its own and
-    left out of the drive-overlap check below.
+    drives all 8 lines High together for long, so such a window is reported on
+    its own and left out of the drive-overlap check below.
+    All 8 lines must stay High together for at least min_samples. A short moment
+    (one PWM pulse while EN and the PE7 marker are High) is not a reset.
     The analyzer cannot tell a floating pin from a driven one.
     """
     events = sorted((s, c, l) for c in range(8) for s, l in edges[c])
@@ -158,19 +160,31 @@ def all_high_windows(edges, capture_end):
         if edges[c]:
             state[c] = 1 - edges[c][0][1]
     windows = []
-    start = 0 if all(state) else None
-    # The 8 lines do not rise in exactly the same sample, so the window starts
-    # at the first line that rises after a moment when all lines were Low.
+    start = None
+    # The 8 lines do not rise in exactly the same sample, so a window starts at the
+    # first line that rises after a moment when all lines were Low.
     first_rise = 0
+    all_since = 0 if all(state) else None
+    candidate = 0
     for sample, c, level in events:
         if not any(state) and level == 1:
             first_rise = sample
+        was_all = all(state)
         state[c] = level
-        if all(state) and start is None:
-            start = first_rise
-        elif not any(state) and start is not None:
+        now_all = all(state)
+        if now_all and not was_all:
+            all_since = sample
+            # Lines that float at reset rise within a few microseconds of each other.
+            # A line that was already High long before (for example the PE7 marker or
+            # an EN pin) does not mark the start of the reset.
+            candidate = first_rise if sample - first_rise <= min_samples // 10 else sample
+        if was_all and not now_all and start is None and sample - all_since >= min_samples:
+            start = candidate
+        if start is not None and not any(state):
             windows.append((start, sample))
             start = None
+    if start is None and all(state) and capture_end - all_since >= min_samples:
+        start = candidate
     if start is not None:
         windows.append((start, capture_end))
     return windows
@@ -195,7 +209,7 @@ def main(path):
     print(f"Sample rate: {rate} Hz (one sample = {1e6 / rate:.2f} us)")
 
     # Pulses that begin inside a start-up window are reset effects, not PWM steps.
-    windows = all_high_windows(edges, channels[0][1])
+    windows = all_high_windows(edges, channels[0][1], rate // 5000)  # 200 us
     print("\nNew PWM pattern starts outside start-up windows (time s, pulse width us):")
     starts = []
     for c in range(4):
