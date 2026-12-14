@@ -36,7 +36,7 @@ are attributed separately. Current task checkbox state is authoritative.
 | T024 | COMPLETE (closed by owner 2026-12-13): G0 fault-injection board runs recorded | Hang (freeze, IRQ-off, missing refresh): MCU reset 80.1-80.2 ms and EN driven Low <= 82.7 ms after the last healthy cycle (limit 200 ms); detected fatal: EN Low 0.5 us after the marker, PWM untouched (limit 100 ms); staging fault: no right PWM or EN after the marker; healthy DISABLED 5.000 s without reset. Reset reason confirmed IWDG (RCC CSR IWDGRSTF=1 after clearing). One board, room temperature; LSI min/max not measured |
 | T025 | COMPLETE (closed by owner 2026-12-13): phase 4 software checkpoint | Clean host build 87/87 PASS at 267cc80; normal/G0/fault-injection images rebuilt PASS with identical SHA256; see section T025 |
 | T026 | COMPLETE (desk calculation 2026-12-14) | review.md "D-RATE: UART budget": 10 Hz reserved 7900 B/s (computed maxima 7670) of 11520, fits 8000; 20 Hz 10000 B/s exceeds 8000 and a 50 ms period cannot hold a snapshot burst; ticket age independent of MOVE interval. No rate/lifetime/budget change; D-RATE stays an owner decision; latency not measured |
-| T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 9 deliberate parser bugs (each caught). See section T027 |
+| T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 8 deliberate parser bugs (each caught). See section T027 |
 | T028–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
@@ -1132,11 +1132,15 @@ Run (clean build, MSVC x64 /W4 /WX): build OK; 87 existing PASS, 13 link_framing
 on purpose ("adapter missing: intentional RED stage").
 
 Check of the tests themselves (outside the project, scratch folder): a throwaway
-reference parser written from contracts/motor-link.md passes 13/13. Each of 9 deliberate
+reference parser written from contracts/motor-link.md passes 13/13. Each of 8 deliberate
 bugs in it makes at least one test fail: gap >= 50 instead of > 50, lowercase hex
 accepted, "-0" accepted, uint64 overflow not checked, restart inside an overlength line,
-no printable-ASCII check, no CRC check, wrong received_ms. The reference parser is not
-part of the project and is not the T029 implementation.
+no CRC check, wrong received_ms, output changed by a rejected frame. Removing the
+printable-ASCII check changes nothing visible, because every field has strict rules
+(hex digits, decimal digits, fixed words) that reject such bytes anyway. The reference
+parser is not part of the project and is not the T029 implementation.
+The test file was rewritten in a simpler step-by-step style on the owner's request
+(same 13 cases) and re-checked as above.
 
 Open questions for the owner (contract is silent; tests do not decide them):
 - Leading zeros in uint64 fields ("007"): allowed or rejected? Percent forbids them.

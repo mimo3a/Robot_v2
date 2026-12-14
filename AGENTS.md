@@ -57,6 +57,16 @@ Rules for register code:
 - Each register block gets a comment that says why HAL is not used there.
 - If HAL would work just as well, use HAL.
 
+## Code: as simple as possible
+
+The owner must be able to read and check every line. Prefer simple code over short code.
+
+- Short functions with clear names. One step per line.
+- No clever tricks: no packed `?:` chains, no format-string games like `%.*s`, no dense
+  macros, no several operations hidden in one expression.
+- Use plain `if`, `for` and named helper variables, even if the code gets a few lines longer.
+- Tests too: each test should read like a list of steps: "send this, expect that".
+
 ## Code comments: plain, simple English
 
 The project owner is new to embedded development. Every comment you write or change must be easy for a beginner to read.
