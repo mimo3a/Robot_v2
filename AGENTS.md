@@ -34,6 +34,29 @@ editor inside STM32CubeIDE) may change it, and only the project owner runs it.
   generation can then add or remove code without warning, for example a second
   interrupt handler, and the firmware stops building or behaves differently.
 
+## HAL first, direct registers only with a reason
+
+Use the STM32 HAL (hardware abstraction layer) by default: peripheral setup, normal GPIO,
+UART, timers and the watchdog refresh.
+
+Direct register access (for example `GPIOD->BSRR`, `TIM1->CCR1`) is allowed only where HAL
+would hurt safety or testing:
+
+- Emergency motor disable and other fault paths. They must work with interrupts off and
+  without a running tick. HAL functions may check a busy lock or wait with `HAL_GetTick()`.
+- Exact timing or ordering that HAL has no function for, such as the paired TIM1/TIM3
+  PWM update with a forced update event and an update-flag check.
+- One write that must change several pins at the same moment, when the HAL call would
+  split it.
+
+Rules for register code:
+
+- Keep it in the thin board port files (`*_stm32.c`), not in portable logic.
+  Portable logic (`robot_control.c`, `robot_hardware.c`, `robot_encoder.c`, the link
+  parser) must not call HAL or touch registers, so it can be tested on the PC.
+- Each register block gets a comment that says why HAL is not used there.
+- If HAL would work just as well, use HAL.
+
 ## Code comments: plain, simple English
 
 The project owner is new to embedded development. Every comment you write or change must be easy for a beginner to read.
