@@ -58,8 +58,16 @@ target_include_directories(fault_injection_tests PRIVATE support target ../Core/
 target_compile_definitions(fault_injection_tests PRIVATE ROBOT_G0_PAIR_PROBE=1 ROBOT_FAULT_INJECT=1)
 target_link_libraries(fault_injection_tests PRIVATE fake_robot_hw)
 
+# Bench link frame format (T027). Until T029 adds the real parser, the
+# default adapter is the explicit RED placeholder, so these tests fail on purpose.
+set(ROBOT_LINK_TEST_ADAPTER
+    "${CMAKE_CURRENT_SOURCE_DIR}/support/link_test_adapter_missing.c"
+    CACHE FILEPATH "Adapter to the real link parser (missing until T029)")
+add_executable(link_framing_tests test_link_framing.c "${ROBOT_LINK_TEST_ADAPTER}")
+target_include_directories(link_framing_tests PRIVATE support ../Core/Inc)
+
 foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests g0_probe_tests
-               fault_injection_tests)
+               fault_injection_tests link_framing_tests)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
     else()
@@ -116,4 +124,11 @@ foreach(case boot_zero signed_wheels wrap16 wrap32 half_range position_limits
              config_and_capture_age)
     add_test(NAME encoder_${case} COMMAND encoder_tests ${case})
     set_tests_properties(encoder_${case} PROPERTIES LABELS "encoder")
+endforeach()
+
+foreach(case crc_check_value valid_commands line_endings crc_errors exact_spaces
+             uint64_bounds percent_bounds id_format fields_and_names non_ascii_bytes
+             fragmentation line_length interbyte_gap)
+    add_test(NAME link_${case} COMMAND link_framing_tests ${case})
+    set_tests_properties(link_${case} PROPERTIES LABELS "link_framing")
 endforeach()

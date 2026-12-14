@@ -36,7 +36,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T024 | COMPLETE (closed by owner 2026-12-13): G0 fault-injection board runs recorded | Hang (freeze, IRQ-off, missing refresh): MCU reset 80.1-80.2 ms and EN driven Low <= 82.7 ms after the last healthy cycle (limit 200 ms); detected fatal: EN Low 0.5 us after the marker, PWM untouched (limit 100 ms); staging fault: no right PWM or EN after the marker; healthy DISABLED 5.000 s without reset. Reset reason confirmed IWDG (RCC CSR IWDGRSTF=1 after clearing). One board, room temperature; LSI min/max not measured |
 | T025 | COMPLETE (closed by owner 2026-12-13): phase 4 software checkpoint | Clean host build 87/87 PASS at 267cc80; normal/G0/fault-injection images rebuilt PASS with identical SHA256; see section T025 |
 | T026 | COMPLETE (desk calculation 2026-12-14) | review.md "D-RATE: UART budget": 10 Hz reserved 7900 B/s (computed maxima 7670) of 11520, fits 8000; 20 Hz 10000 B/s exceeds 8000 and a 50 ms period cannot hold a snapshot burst; ticket age independent of MOVE interval. No rate/lifetime/budget change; D-RATE stays an owner decision; latency not measured |
-| T027–T049 | OPEN | No completion inferred |
+| T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 9 deliberate parser bugs (each caught). See section T027 |
+| T028–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1106,6 +1107,42 @@ What exists now:
 Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
 (<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
 32/79 stays a candidate until those measurements.
+
+## T027: link framing tests (test-first) 2026-12-14
+
+New files: Tests/test_link_framing.c, Tests/support/link_test_adapter.h (test boundary,
+not the production API), Tests/support/link_test_adapter_missing.c (RED placeholder,
+same pattern as the encoder and control adapters). CMake cache variable
+ROBOT_LINK_TEST_ADAPTER selects the adapter; T029 adds the real one. No firmware change.
+The other agent's unreviewed draft (branch wip/agent-link) was read but not copied.
+
+13 cases, label link_framing: crc_check_value (CBF43926, empty input, two literal frames
+with CRC from Python zlib), valid_commands (HELLO/OPEN/TICKET/MOVE/STOP fields),
+line_endings (LF, CR LF; CR only right before LF), crc_errors (changed body/CRC digit,
+lowercase, 7/9 digits, missing '*'), exact_spaces, uint64_bounds (max accepted, max+1 and
+21 digits rejected, no signs), percent_bounds (-100..100 canonical; +1, -0, 01, 101
+rejected), id_format (exactly 32 uppercase hex), fields_and_names (version, command,
+MCU-only commands, field count), non_ascii_bytes (with a matching CRC), fragmentation
+(byte by byte; two frames in one chunk; received_ms = LF time), line_length (>256 bytes
+discarded through LF, no restart inside a long line), interbyte_gap (50 ms kept,
+51 ms drops the partial frame, across the millisecond wrap). A rejected frame must leave
+the output unchanged, and the next good frame must still be accepted. No RNG used.
+
+Run (clean build, MSVC x64 /W4 /WX): build OK; 87 existing PASS, 13 link_framing FAIL
+on purpose ("adapter missing: intentional RED stage").
+
+Check of the tests themselves (outside the project, scratch folder): a throwaway
+reference parser written from contracts/motor-link.md passes 13/13. Each of 9 deliberate
+bugs in it makes at least one test fail: gap >= 50 instead of > 50, lowercase hex
+accepted, "-0" accepted, uint64 overflow not checked, restart inside an overlength line,
+no printable-ASCII check, no CRC check, wrong received_ms. The reference parser is not
+part of the project and is not the T029 implementation.
+
+Open questions for the owner (contract is silent; tests do not decide them):
+- Leading zeros in uint64 fields ("007"): allowed or rejected? Percent forbids them.
+- A valid frame of exactly 256 bytes cannot be built from canonical fields (longest
+  peer frame MOVE is 124 bytes), so the exact 256/257 acceptance boundary is not tested;
+  only "longer than 256 is discarded" is.
 
 ## T025: phase 4 software checkpoint 2026-12-13
 
