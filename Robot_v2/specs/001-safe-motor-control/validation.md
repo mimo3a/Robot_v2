@@ -35,7 +35,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T023 | COMPLETE (closed by owner 2026-12-13): fault-injection image prepared; board results under T024 | Fault-injection image (builder profile fi) with PE7 marker, 5 scenarios + G0 staging fault; host fault_inject 10/10, suite 87/87 PASS; normal/G0 images contain no fault-injection symbols |
 | T024 | COMPLETE (closed by owner 2026-12-13): G0 fault-injection board runs recorded | Hang (freeze, IRQ-off, missing refresh): MCU reset 80.1-80.2 ms and EN driven Low <= 82.7 ms after the last healthy cycle (limit 200 ms); detected fatal: EN Low 0.5 us after the marker, PWM untouched (limit 100 ms); staging fault: no right PWM or EN after the marker; healthy DISABLED 5.000 s without reset. Reset reason confirmed IWDG (RCC CSR IWDGRSTF=1 after clearing). One board, room temperature; LSI min/max not measured |
 | T025 | COMPLETE (closed by owner 2026-12-13): phase 4 software checkpoint | Clean host build 87/87 PASS at 267cc80; normal/G0/fault-injection images rebuilt PASS with identical SHA256; see section T025 |
-| T026–T049 | OPEN | No completion inferred |
+| T026 | COMPLETE (desk calculation 2026-12-14) | review.md "D-RATE: UART budget": 10 Hz reserved 7900 B/s (computed maxima 7670) of 11520, fits 8000; 20 Hz 10000 B/s exceeds 8000 and a 50 ms period cannot hold a snapshot burst; ticket age independent of MOVE interval. No rate/lifetime/budget change; D-RATE stays an owner decision; latency not measured |
+| T027–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 

@@ -200,3 +200,104 @@ diagnostics. robot_hw_init() should check RCC_CSR and latch the reason before cl
 Measurement of actual post-reset EN timing against the 200 ms target remains a T024
 obligation. This analysis validates the parameter choice; it does not replace physical
 measurement of the full timeout+reset+EN delay on hardware.
+
+## D-RATE: UART budget for 10 Hz and 20 Hz MOVE (T026, 2026-12-14)
+
+Desk calculation only. No firmware, no board, no change to rate, ticket lifetime, lease or
+budget. Basis: contracts/motor-link.md grammar and data-model.md enums.
+
+### Link capacity
+
+115200 baud 8N1 = 10 bits per byte (start + 8 data + stop) -> 11520 bytes/s per direction,
+86.8 us per byte. The link is full duplex: MCU TX (GRANT, ACK, telemetry) and MCU RX
+(TICKET, MOVE, STOP) do not share time. The TX direction is the bottleneck.
+
+### Maximum wire length per frame
+
+Assumed widest values: boot/peer ID 32 hex; uint64 20 digits; uint32 10; uint16 5; int64 20
+(`-9223372036854775808`); percent 4 (`-100`); state `READY_DISABLED` 14; reason
+`CPU_FAULT` 9; mode `DISABLED` 8; encoder reason `UNVERIFIED_HARDWARE` 19. Each frame adds
+11 bytes: `*` + 8 hex CRC + optional CR + LF.
+
+| Frame | Direction | Max bytes | Time at 115200 |
+|-------|-----------|-----------|----------------|
+| GRANT | MCU -> peer | 94 | 8.2 ms |
+| ACK | MCU -> peer | 107 | 9.3 ms |
+| GRANT + ACK pair | MCU -> peer | **201** (reserve 210) | 17.4 ms |
+| STATE | MCU -> peer | 169 | 14.7 ms |
+| ENC L (uint32 raw) | MCU -> peer | 151 | 13.1 ms |
+| ENC R (uint16 raw) | MCU -> peer | 146 | 12.7 ms |
+| Snapshot (3 lines) | MCU -> peer | **466** (reserve 480) | 40.5 ms |
+| OFFER / OPENED | MCU -> peer | 106 / 107 | 9.2 / 9.3 ms |
+| ERR (longest code) | MCU -> peer | 27 | 2.3 ms |
+| TICKET | peer -> MCU | 74 | 6.4 ms |
+| MOVE | peer -> MCU | 124 | 10.8 ms |
+| STOP | peer -> MCU | 93 | 8.1 ms |
+
+All frames are below the 256-byte frame limit. The contract reserves (480 and 210) cover
+the computed maxima with 14 and 9 bytes spare. If enum names change, these numbers must be
+recomputed (T038 checks the real encoder output).
+
+### Average TX load
+
+| Case | Snapshots | GRANT+ACK | Auxiliary | Total | Of 11520 | Against 8000 budget |
+|------|-----------|-----------|-----------|-------|----------|---------------------|
+| 10 Hz MOVE, 10 Hz telemetry (current v1) | 480 x 10 = 4800 | 210 x 10 = 2100 | 1000 | **7900 B/s** | 68.6 % | fits |
+| same, computed maxima | 466 x 10 = 4660 | 201 x 10 = 2010 | 1000 | 7670 B/s | 66.6 % | fits |
+| 20 Hz MOVE, 10 Hz telemetry (proposal) | 4800 | 210 x 20 = 4200 | 1000 | **10000 B/s** | 86.8 % | **exceeds by 2000** |
+| same, computed maxima | 4660 | 4020 | 1000 | 9680 B/s | 84.0 % | exceeds by 1680 |
+
+So 6900 + 1000 = 7900 B/s for the current v1 settings, and 4800 + 4200 + 1000 = 10000 B/s
+for the 20 Hz proposal. The 20 Hz case still fits the physical UART, but not the approved
+8000 B/s design budget, and leaves only 13 % idle time on TX.
+
+### Burst inside one MOVE period
+
+The average hides bursts. Worst TX data in one MOVE period, when that period also carries a
+complete snapshot plus its share of auxiliary traffic:
+
+| MOVE rate | Period | Worst TX in the period | Serial time | Fits in the period? |
+|-----------|--------|------------------------|-------------|---------------------|
+| 10 Hz | 100 ms | 480 + 210 + 100 = 790 B | 68.6 ms | yes, 31 ms idle |
+| 20 Hz | 50 ms | 480 + 210 + 50 = 740 B | 64.2 ms | **no**: queue spills into the next period |
+
+At 20 Hz the TX queue only drains over two periods (1050 B in 100 ms = 91 ms busy). A GRANT
+queued behind a snapshot therefore waits longer at 20 Hz, exactly where the ticket deadline
+is shortest.
+
+### Ticket age does not depend on the MOVE interval
+
+The MCU issues a new ticket only in answer to TICKET, right before the MOVE that uses it.
+Ticket age is measured on the MCU from issue to the control-task commit of that MOVE:
+
+  ticket age = GRANT wait in TX queue + GRANT serial time + peer turnaround
+               + MOVE serial time + wait for the next control cycle (<= 10 ms)
+
+The time since the previous MOVE is not in this sum. So 100 ms between MOVEs (10 Hz) does
+not use up the 100 ms ticket, and 50 ms (20 Hz) does not make the ticket safer. The MOVE
+rate changes only how often a stale or lost command can be replaced inside the 500 ms lease:
+at 10 Hz the lease covers 4 lost renewals before expiry, at 20 Hz 9.
+
+Worst ticket age on the MCU side (peer turnaround not included):
+
+| TX scheduling of GRANT | Queue wait | + GRANT | + MOVE RX | + control cycle | MCU part | Left for the peer of 100 ms |
+|------------------------|-----------|---------|-----------|-----------------|----------|----------------------------|
+| plain FIFO behind a snapshot and 100 B auxiliary | 50.3 ms | 8.2 ms | 10.8 ms | 10 ms | 79.3 ms | about 21 ms |
+| GRANT first at the next frame boundary (wait for at most one 256 B frame) | 22.2 ms | 8.2 ms | 10.8 ms | 10 ms | 51.1 ms | about 49 ms |
+
+Both fit the 100 ms ticket at 10 Hz, but a plain FIFO leaves the peer little time. This
+supports what the contract already requires ("bounded burst admission/priority", "reserved
+response capacity for a normal ticket/command cycle"): T029/T038 should send GRANT/ACK
+before waiting telemetry lines at the next frame boundary. That is a design note, not a new
+requirement. Real round-trip and burst latency must still be measured in host and target
+tests (T038 and later); this table is not a measurement.
+
+### Result
+
+- Keep v1: 10 Hz MOVE, 10 Hz telemetry, ticket 100 ms, lease 500 ms, budget 8000 B/s.
+  Reserved 7900 B/s, computed maxima 7670 B/s.
+- 20 Hz MOVE is not approved: 10000 B/s exceeds the 8000 B/s budget and a 50 ms period
+  cannot hold a snapshot burst. If 20 Hz is wanted later, first agree on one of: shorter
+  telemetry lines or 5 Hz encoder lines, a higher baud rate, or a new budget. That needs a
+  coordinated spec/plan/contracts/tasks update. Never lengthen the ticket to make it fit.
+- D-RATE stays open as a decision of the owner; R5 is unchanged.
