@@ -17,6 +17,23 @@ Only the project owner commits and pushes. An agent must never do it on its own.
 - The only exception is an explicit request from the owner in the current conversation, for that
   one commit or push. It does not carry over to later work.
 
+## STM32CubeMX: `.ioc` only through CubeMX
+
+`Robot_v2/Robot_v2.ioc` is the hardware configuration file. Only STM32CubeMX (or the CubeMX
+editor inside STM32CubeIDE) may change it, and only the project owner runs it.
+
+- An agent must never edit `Robot_v2.ioc` by hand, with a script, or with search-and-replace.
+  This holds even if a task in `tasks.md` names the `.ioc` file.
+- When a task needs a new peripheral, pin, interrupt or clock setting, the agent writes
+  step-by-step CubeMX instructions for the owner: which page, which field, which value.
+- After the owner saves the `.ioc` and generates code, the agent reviews the result
+  (`git diff`) and changes only code inside `USER CODE BEGIN/END` blocks or project files.
+- Do not write code that only works if CubeMX does or does not generate something
+  (for example an interrupt handler). Check what CubeMX really generated first.
+- Why: a hand-edited `.ioc` and the generated code fall out of step. The next CubeMX
+  generation can then add or remove code without warning, for example a second
+  interrupt handler, and the firmware stops building or behaves differently.
+
 ## Code comments: plain, simple English
 
 The project owner is new to embedded development. Every comment you write or change must be easy for a beginner to read.
