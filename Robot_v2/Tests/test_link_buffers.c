@@ -1,4 +1,5 @@
-/* T028: PC tests for the bench link byte queues (Core/Src/robot_link.c).
+/* T028/T029: PC tests for the bench link byte queues and the boot ID text
+ * (Core/Src/robot_link.c).
  *
  * RX queue: the UART interrupt puts received bytes in, a task takes them out.
  * TX queue: a task puts whole frames in, the UART send side takes bytes out.
@@ -252,6 +253,25 @@ static int tx_goes_round(void)
 
 
 /* ------------------------------------------------------------------------
+ * Boot ID text
+ * ------------------------------------------------------------------------ */
+
+/* Four 32-bit words become 32 uppercase hex digits, highest digit first. */
+static int boot_id_text(void)
+{
+    const uint32_t words[4] = {0x01234567u, 0x89ABCDEFu, 0x00000000u, 0xFFFFFFFFu};
+    char text[ROBOT_LINK_ID_CHARS + 1u];
+
+    memset(text, '?', sizeof(text));
+    robot_link_format_id(words, text);
+
+    CHECK(strcmp(text, "0123456789ABCDEF00000000FFFFFFFF") == 0);
+    CHECK(strlen(text) == ROBOT_LINK_ID_CHARS);
+    return 0;
+}
+
+
+/* ------------------------------------------------------------------------
  * Test runner: CTest passes the case name as the only argument.
  * ------------------------------------------------------------------------ */
 
@@ -269,6 +289,7 @@ static const TestCase test_cases[] = {
     {"tx_all_or_nothing", tx_all_or_nothing},
     {"tx_bad_length", tx_bad_length},
     {"tx_goes_round", tx_goes_round},
+    {"boot_id_text", boot_id_text},
 };
 
 int main(int argc, char **argv)

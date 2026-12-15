@@ -13,6 +13,9 @@
  *   sends them. When they are sent, HAL calls HAL_UART_TxCpltCallback(),
  *   which starts the next piece, until the queue is empty.
  *
+ * The boot ID (a random number made at every start) also comes from here,
+ * because it needs the RNG (random number generator) handle from CubeMX.
+ *
  * Only HAL is used here, no direct register access.
  */
 
@@ -20,8 +23,9 @@
 #include "robot_link.h"
 #include "main.h"
 
-/* The UART handle is created by CubeMX in main.c. */
+/* The UART and RNG handles are created by CubeMX in main.c. */
 extern UART_HandleTypeDef huart2;
+extern RNG_HandleTypeDef hrng;
 
 /* How many bytes HAL sends in one go. Small enough to keep RAM use low,
  * large enough that a typical 100-byte frame needs only two interrupts
@@ -108,6 +112,24 @@ bool robot_link_board_send_frame(const uint8_t *frame, size_t length)
     HAL_NVIC_EnableIRQ(USART2_IRQn);
 
     return stored;
+}
+
+bool robot_link_board_make_boot_id(char out[33])
+{
+    uint32_t words[4] = {0u, 0u, 0u, 0u};
+
+    for (size_t i = 0u; i < 4u; ++i) {
+        /* HAL waits (at most a few microseconds) for the next random number.
+         * It returns an error if the RNG reports a seed or clock problem. */
+        if (HAL_RNG_GenerateRandomNumber(&hrng, &words[i]) != HAL_OK) {
+            const uint32_t zeros[4] = {0u, 0u, 0u, 0u};
+            robot_link_format_id(zeros, out);
+            return false;
+        }
+    }
+
+    robot_link_format_id(words, out);
+    return true;
 }
 
 uint32_t robot_link_board_rx_overflows(void)

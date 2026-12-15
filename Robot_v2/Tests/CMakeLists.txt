@@ -58,12 +58,15 @@ target_include_directories(fault_injection_tests PRIVATE support target ../Core/
 target_compile_definitions(fault_injection_tests PRIVATE ROBOT_G0_PAIR_PROBE=1 ROBOT_FAULT_INJECT=1)
 target_link_libraries(fault_injection_tests PRIVATE fake_robot_hw)
 
-# Bench link frame format (T027). Until T029 adds the real parser, the
-# default adapter is the explicit RED placeholder, so these tests fail on purpose.
+# Bench link frame format (T027 tests, T029 parser). The default adapter
+# wraps the real parser in robot_link.c. The historical RED placeholder
+# (support/link_test_adapter_missing.c) can still be selected with this
+# cache variable to reproduce the test-first stage.
 set(ROBOT_LINK_TEST_ADAPTER
-    "${CMAKE_CURRENT_SOURCE_DIR}/support/link_test_adapter_missing.c"
-    CACHE FILEPATH "Adapter to the real link parser (missing until T029)")
-add_executable(link_framing_tests test_link_framing.c "${ROBOT_LINK_TEST_ADAPTER}")
+    "${CMAKE_CURRENT_SOURCE_DIR}/support/link_test_adapter.c"
+    CACHE FILEPATH "Adapter to the real link parser")
+add_executable(link_framing_tests test_link_framing.c "${ROBOT_LINK_TEST_ADAPTER}"
+    ../Core/Src/robot_link.c)
 target_include_directories(link_framing_tests PRIVATE support ../Core/Inc)
 
 # Bench link byte queues (T028): the real portable robot_link.c, no fake.
@@ -138,7 +141,8 @@ foreach(case crc_check_value valid_commands line_endings crc_errors exact_spaces
 endforeach()
 
 foreach(case rx_order rx_full rx_goes_round rx_counter_wrap
-             tx_frame_in_order tx_all_or_nothing tx_bad_length tx_goes_round)
+             tx_frame_in_order tx_all_or_nothing tx_bad_length tx_goes_round
+             boot_id_text)
     add_test(NAME link_buffer_${case} COMMAND link_buffer_tests ${case})
     set_tests_properties(link_buffer_${case} PROPERTIES LABELS "link_buffer")
 endforeach()

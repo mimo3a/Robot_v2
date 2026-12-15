@@ -117,4 +117,76 @@ uint32_t robot_link_tx_waiting(const RobotLinkTxQueue *queue);
 /* How many more bytes fit into the queue now. */
 uint32_t robot_link_tx_free(const RobotLinkTxQueue *queue);
 
+/* ------------------------------------------------------------------------
+ * Frame parser (T029).
+ *
+ * A frame is one text line:
+ *   body fields separated by one space, '*', CRC as 8 uppercase hex digits,
+ *   then LF. A CR may stand right before LF.
+ *   Example: V1 HELLO FEDCBA9876543210FEDCBA9876543210*F4A8FE34
+ *
+ * The parser checks only the format and the CRC (cyclic redundancy check).
+ * It does not decide whether a session, ticket or sequence number is right:
+ * only the control task does that (T030). The parser never changes any
+ * robot state; it only fills in a frame description.
+ * ------------------------------------------------------------------------ */
+
+/* The longest pause between two bytes of one frame. A longer pause throws
+ * the partial frame away. */
+#define ROBOT_LINK_MAX_GAP_MS 50u
+
+/* Frames the bench computer (the peer) may send to the MCU. */
+typedef enum {
+    ROBOT_LINK_HELLO,   /* V1 HELLO <peer_id> */
+    ROBOT_LINK_OPEN,    /* V1 OPEN <boot_id> <peer_id> <open_ticket> */
+    ROBOT_LINK_TICKET,  /* V1 TICKET <boot_id> <session> */
+    ROBOT_LINK_MOVE,    /* V1 MOVE <boot_id> <session> <sequence> <ticket> <left> <right> */
+    ROBOT_LINK_STOP     /* V1 STOP <boot_id> <session> <sequence> */
+} RobotLinkCommand;
+
+/* One checked frame. Fields that a command does not carry are not changed.
+ * received_ms is the time when the last byte (LF) arrived. */
+typedef struct {
+    RobotLinkCommand command;
+    uint32_t received_ms;
+    char boot_id[ROBOT_LINK_ID_CHARS + 1u];  /* + 1 for the end '\0' */
+    char peer_id[ROBOT_LINK_ID_CHARS + 1u];
+    uint64_t session;
+    uint64_t sequence;
+    uint64_t ticket;
+    int16_t left_percent;
+    int16_t right_percent;
+} RobotLinkFrame;
+
+/* Parser state: the line received so far. */
+typedef struct {
+    /* Bytes of the current line, without the final LF. A line may hold at
+     * most 255 bytes here, because the LF makes it 256. */
+    char line[ROBOT_LINK_MAX_WIRE_BYTES];
+    size_t length;
+
+    /* Arrival time of the last byte, for the 50 ms pause rule. */
+    uint32_t last_byte_ms;
+
+    /* True after a line got too long: ignore bytes until the next LF. */
+    bool skipping_long_line;
+} RobotLinkParser;
+
+/* CRC-32/ISO-HDLC over the given bytes (the same CRC as zlib and Ethernet).
+ * Check value: "123456789" gives 0xCBF43926. */
+uint32_t robot_link_crc32(const void *data, size_t length);
+
+/* Start with an empty line. */
+void robot_link_parser_init(RobotLinkParser *parser);
+
+/* Give the parser one received byte and its arrival time.
+ * Returns true only when this byte completes a valid frame; then *frame
+ * holds it. Returns false otherwise, and *frame is not changed. */
+bool robot_link_parse_byte(RobotLinkParser *parser, uint8_t byte, uint32_t now_ms,
+                           RobotLinkFrame *frame);
+
+/* Write 4 random 32-bit words as a 32-digit uppercase hex ID, for example
+ * the boot ID. out must have room for 33 chars (32 digits and '\0'). */
+void robot_link_format_id(const uint32_t words[4], char out[ROBOT_LINK_ID_CHARS + 1u]);
+
 #endif

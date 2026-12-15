@@ -25,6 +25,13 @@ bool robot_link_board_read_byte(uint8_t *byte, uint32_t *tick_ms);
  * Returns false when the frame was refused (too long or no free room). */
 bool robot_link_board_send_frame(const uint8_t *frame, size_t length);
 
+/* Make a new random boot ID (32 uppercase hex digits, 128 bits) with the
+ * hardware RNG (random number generator). Call once at startup.
+ * A new ID on every start makes all frames from before a restart invalid.
+ * Returns false when the RNG fails; then out is set to all zeros and the
+ * bench link must not be used. Motors and diagnostics are not affected. */
+bool robot_link_board_make_boot_id(char out[33]);
+
 /* Counters for the control task: they only go up.
  * A new loss or a UART error means received data may be missing. */
 uint32_t robot_link_board_rx_overflows(void);

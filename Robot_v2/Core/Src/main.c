@@ -27,6 +27,8 @@
 #include <string.h>
 #include "robot_encoder.h"
 #include "robot_control.h"
+#include "robot_link.h"
+#include "robot_link_stm32.h"
 #if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
 #include "robot_g0_pair_probe.h"
 #endif
@@ -112,6 +114,14 @@ typedef enum
 
 static volatile MotorState_t motorState = MOTOR_STATE_WAITING;
 static RobotControl motorControl; /* Only motorTask owns normal runtime outputs. */
+
+/* Boot ID of the bench link: a new random 32-digit hex number at every start
+ * (T029). Frames that carry an older boot ID, from before a restart, are
+ * refused later by the control task. bootIdReady is false when the RNG
+ * (random number generator) failed; then the bench link must stay closed,
+ * but motors and diagnostics keep working. Visible in the debugger. */
+static char bootId[ROBOT_LINK_ID_CHARS + 1u];
+static bool bootIdReady;
 
 osThreadId_t motorTaskHandle;
 const osThreadAttr_t motorTask_attributes = {
@@ -262,6 +272,10 @@ int main(void)
   MX_IWDG_Init();
   MX_RNG_Init();
   /* USER CODE BEGIN 2 */
+
+  /* Make the boot ID now, once per start. An RNG failure only keeps the
+   * bench link closed; it does not stop the board. */
+  bootIdReady = robot_link_board_make_boot_id(bootId);
 
   Motor_Stop();
   LeftMotor_Stop();

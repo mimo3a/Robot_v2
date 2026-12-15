@@ -38,7 +38,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T026 | COMPLETE (desk calculation 2026-12-14) | review.md "D-RATE: UART budget": 10 Hz reserved 7900 B/s (computed maxima 7670) of 11520, fits 8000; 20 Hz 10000 B/s exceeds 8000 and a 50 ms period cannot hold a snapshot burst; ticket age independent of MOVE interval. No rate/lifetime/budget change; D-RATE stays an owner decision; latency not measured |
 | T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 8 deliberate parser bugs (each caught). See section T027 |
 | T028 | COMPLETE (2026-12-15): USART2 interrupt and RNG set by the owner in CubeMX; byte queues and HAL board port written; not started in firmware yet | CubeIDE build OK (owner), normal/G0/fi images PASS, host 95 PASS + 13 intentional RED (T027). No board test of UART yet. See section T028 |
-| T029–T049 | OPEN | No completion inferred |
+| T029 | COMPLETE (2026-12-15): frame parser, CRC, boot ID from RNG | Host 109/109 PASS (13 T027 link_framing now GREEN); normal/G0/fi PASS. Parser not yet fed by the UART; boot ID made at start but not yet checked on the board. See section T029 |
+| T030–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1108,6 +1109,44 @@ What exists now:
 Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
 (<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
 32/79 stays a candidate until those measurements.
+
+## T029: frame parser, CRC and boot ID 2026-12-15
+
+Code (portable, Core/Src/robot_link.c, no HAL):
+- robot_link_crc32: CRC-32/ISO-HDLC, bit by bit (no table, 0 bytes of flash table).
+- robot_link_parse_byte: one byte at a time with its arrival time. Line kept without LF,
+  at most 255 bytes (256 with LF); one more byte -> skip to the next LF. Pause > 50 ms
+  inside a line drops the partial line (ms clock wrap safe). On LF the line is checked in
+  steps: one CR before LF removed; only printable ASCII; '*' + 8 uppercase hex CRC; CRC of
+  the body matches; fields split at single spaces (no empty fields, at most 8); "V1";
+  command name and field count; each field (32 uppercase hex IDs, uint64 with overflow
+  check, percent -100..100 canonical). The frame is filled in a scratch copy and copied
+  out only when everything is valid, with received_ms = LF time. The parser never touches
+  session, ticket, sequence or lease state; that stays in robot_control.c (T030).
+- Decision taken here (contract silent): uint64 fields refuse leading zeros ("07", "00");
+  "0" is fine. Reason: one spelling per number, same rule as the percent fields. Added as
+  a test in link_uint64_bounds. The owner can still change it.
+- robot_link_format_id: 4 words -> 32 uppercase hex digits.
+
+Board (Core/Src/robot_link_stm32.c, HAL only): robot_link_board_make_boot_id() takes four
+HAL_RNG_GenerateRandomNumber values. On an RNG error it returns false and an all-zero ID.
+main.c USER CODE 2 calls it once at start: bootId / bootIdReady (debugger-visible).
+bootIdReady = false only keeps the bench link closed; it does not stop the board. The
+generated MX_RNG_Init still calls Error_Handler if HAL_RNG_Init fails; on the F4 that call
+only enables the RNG clock and the RNGEN bit and does not wait for the RNG, so real RNG
+faults (seed or clock error) show up later in HAL_RNG_GenerateRandomNumber, which is
+handled. Generated code was not changed.
+
+Tests: Tests/support/link_test_adapter.c (copies between test and real types, no parsing;
+always copies the frame back, so a parser that changed the frame on a rejected byte would
+be seen) is now the default adapter; the RED placeholder stays selectable via
+ROBOT_LINK_TEST_ADAPTER. New case link_buffer_boot_id_text.
+
+Results: host 109/109 PASS (87 old, 13 link_framing, 9 link_buffer). Images: normal
+09e76402..., G0 d0fff253..., fi 7ff3c5a3... all PASS. Stack: check_line 232 B, deepest
+parser call chain about 350 B; the task that will run the parser (T033) needs room for it.
+Not done: the UART does not feed the parser yet (no task started); the boot ID is not yet
+read out on the board.
 
 ## T028: link transport and RNG 2026-12-15
 

@@ -369,6 +369,14 @@ static int uint64_bounds(void)
     CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 " TOO_BIG_U64 " 0 0") == 0);
     CHECK(expect_rejected("V1 OPEN " BOOT " " PEER " " TOO_BIG_U64) == 0);
 
+    /* No leading zeros, so every number has one way to be written.
+     * "0" itself is fine. (Decided in T029; the contract does not say.) */
+    CHECK(expect_rejected("V1 TICKET " BOOT " 07") == 0);
+    CHECK(expect_rejected("V1 TICKET " BOOT " 00") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 5 010") == 0);
+    CHECK(expect_accepted("V1 TICKET " BOOT " 0", &frame) == 0);
+    CHECK(frame.session == 0u);
+
     /* Only digits: no sign, no letters, no hex prefix. */
     CHECK(expect_rejected("V1 TICKET " BOOT " -1") == 0);
     CHECK(expect_rejected("V1 TICKET " BOOT " +1") == 0);
@@ -685,7 +693,8 @@ int main(int argc, char **argv)
         if (strcmp(argv[1], test_cases[i].name) != 0) {
             continue;
         }
-        /* Until T029 adds the real parser, every case fails here on purpose. */
+        /* Only the old RED placeholder adapter stops here (test-first stage).
+         * The default adapter wraps the real parser (T029). */
         if (!link_test_adapter_available()) {
             fputs("T029 link parser adapter missing: intentional RED stage, "
                   "not a passing link test.\n", stderr);
