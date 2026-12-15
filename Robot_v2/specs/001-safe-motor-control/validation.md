@@ -37,7 +37,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T025 | COMPLETE (closed by owner 2026-12-13): phase 4 software checkpoint | Clean host build 87/87 PASS at 267cc80; normal/G0/fault-injection images rebuilt PASS with identical SHA256; see section T025 |
 | T026 | COMPLETE (desk calculation 2026-12-14) | review.md "D-RATE: UART budget": 10 Hz reserved 7900 B/s (computed maxima 7670) of 11520, fits 8000; 20 Hz 10000 B/s exceeds 8000 and a 50 ms period cannot hold a snapshot burst; ticket age independent of MOVE interval. No rate/lifetime/budget change; D-RATE stays an owner decision; latency not measured |
 | T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 8 deliberate parser bugs (each caught). See section T027 |
-| T028–T049 | OPEN | No completion inferred |
+| T028 | COMPLETE (2026-12-15): USART2 interrupt and RNG set by the owner in CubeMX; byte queues and HAL board port written; not started in firmware yet | CubeIDE build OK (owner), normal/G0/fi images PASS, host 95 PASS + 13 intentional RED (T027). No board test of UART yet. See section T028 |
+| T029–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1107,6 +1108,43 @@ What exists now:
 Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
 (<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
 32/79 stays a candidate until those measurements.
+
+## T028: link transport and RNG 2026-12-15
+
+CubeMX part (done by the owner in STM32CubeIDE, per AGENTS.md; no hand edit of .ioc):
+USART2 global interrupt enabled, preemption priority 6, "Uses FreeRTOS functions" on
+(FreeRTOS max syscall priority is 5), "Generate IRQ handler" and "Call HAL handler" on.
+RNG activated, no RNG interrupt (one random boot ID at start). USART2 stays 115200 8N1.
+Generated: USART2_IRQHandler -> HAL_UART_IRQHandler in stm32f4xx_it.c (the only USART2
+handler), NVIC priority 6 in HAL_UART_MspInit, MX_RNG_Init in main.c, RNG clock in
+HAL_RNG_MspInit, HAL_RNG_MODULE_ENABLED, HAL RNG driver files. USER CODE blocks unchanged.
+The 48 MHz clock that RNG needs already existed (PLLQ 7, used by USB).
+Note for T029: the generated MX_RNG_Init calls Error_Handler on failure. The spec says an
+RNG failure must only close link/drive readiness; T029 handles that in USER CODE.
+
+Code part:
+- Core/Inc/robot_link.h, Core/Src/robot_link.c (portable, no HAL): RX queue 512 bytes, each
+  byte with its arrival time in ms (needed for the 50 ms gap rule); TX queue 1024 bytes,
+  whole frames only (all or nothing, 1..256 bytes). One writer and one reader per queue,
+  free-running uint32 counters, no lock. Loss counters: RX overflow, dropped TX frames.
+  ROBOT_LINK_EVENTS_PER_CYCLE = 4 defined; the limit is applied in T029/T030.
+- Core/Inc/robot_link_stm32.h, Core/Src/robot_link_stm32.c (board port, HAL only):
+  HAL_UART_Receive_IT one byte at a time, HAL_UART_RxCpltCallback stores byte + HAL_GetTick
+  and asks for the next byte; HAL_UART_Transmit_IT in 64-byte pieces from the TX queue,
+  next piece from HAL_UART_TxCpltCallback; HAL_UART_ErrorCallback counts the error and
+  restarts reception (HAL stops it after an overrun). The task-side send check runs with
+  only USART2_IRQn blocked. Stack use per function <= 48 bytes.
+- Nothing calls robot_link_board_start() yet, so the UART does not receive or send through
+  this code; the old blocking status text in StartDefaultTask is unchanged and is removed
+  when the link is connected (T029/T033).
+- Tests/test_link_buffers.c: 8 cases (order with times, 512-byte full + overflow count,
+  wrap round the buffer, uint32 counter wrap, TX order in pieces, all-or-nothing, bad
+  length 0/257 and exact 256, TX wrap). Builder adds robot_link*.c with -Wextra -Werror.
+
+Results: CubeIDE Debug build OK (owner). build_g0_pair_probe.py --profile all: normal
+d60bd678..., G0 54df039d..., fi 427a626b... all PASS. Host: 95 PASS (87 old + 8 new),
+13 link_framing intentional RED until T029.
+Not done: no board test of USART2 or RNG output yet (first with the bench link, T034).
 
 ## T027: link framing tests (test-first) 2026-12-14
 

@@ -66,8 +66,12 @@ set(ROBOT_LINK_TEST_ADAPTER
 add_executable(link_framing_tests test_link_framing.c "${ROBOT_LINK_TEST_ADAPTER}")
 target_include_directories(link_framing_tests PRIVATE support ../Core/Inc)
 
+# Bench link byte queues (T028): the real portable robot_link.c, no fake.
+add_executable(link_buffer_tests test_link_buffers.c ../Core/Src/robot_link.c)
+target_include_directories(link_buffer_tests PRIVATE ../Core/Inc)
+
 foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests g0_probe_tests
-               fault_injection_tests link_framing_tests)
+               fault_injection_tests link_framing_tests link_buffer_tests)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
     else()
@@ -131,4 +135,10 @@ foreach(case crc_check_value valid_commands line_endings crc_errors exact_spaces
              fragmentation line_length interbyte_gap)
     add_test(NAME link_${case} COMMAND link_framing_tests ${case})
     set_tests_properties(link_${case} PROPERTIES LABELS "link_framing")
+endforeach()
+
+foreach(case rx_order rx_full rx_goes_round rx_counter_wrap
+             tx_frame_in_order tx_all_or_nothing tx_bad_length tx_goes_round)
+    add_test(NAME link_buffer_${case} COMMAND link_buffer_tests ${case})
+    set_tests_properties(link_buffer_${case} PROPERTIES LABELS "link_buffer")
 endforeach()
