@@ -73,8 +73,29 @@ target_include_directories(link_framing_tests PRIVATE support ../Core/Inc)
 add_executable(link_buffer_tests test_link_buffers.c ../Core/Src/robot_link.c)
 target_include_directories(link_buffer_tests PRIVATE ../Core/Inc)
 
+# Bench link sessions, tickets and MOVE/STOP effects (T031 tests, T030 code).
+# Until T030 adds the real adapter, the default is the RED placeholder, so
+# these tests fail on purpose.
+set(ROBOT_SESSION_TEST_ADAPTER
+    "${CMAKE_CURRENT_SOURCE_DIR}/support/session_test_adapter_missing.c"
+    CACHE FILEPATH "Adapter to the real session code (missing until T030)")
+foreach(target link_session_tests control_move_tests)
+    if(target STREQUAL "link_session_tests")
+        set(test_source test_link_sessions.c)
+    else()
+        set(test_source test_control_move.c)
+    endif()
+    add_executable(${target} ${test_source} support/session_test_steps.c
+        "${ROBOT_SESSION_TEST_ADAPTER}" "${ROBOT_CONTROL_TEST_ADAPTER}"
+        support/hardware_test_adapter.c ../Core/Src/robot_hardware.c
+        ../Core/Src/robot_control.c ../Core/Src/robot_link.c)
+    target_include_directories(${target} PRIVATE support ../Core/Inc)
+    target_link_libraries(${target} PRIVATE fake_robot_hw)
+endforeach()
+
 foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests g0_probe_tests
-               fault_injection_tests link_framing_tests link_buffer_tests)
+               fault_injection_tests link_framing_tests link_buffer_tests
+               link_session_tests control_move_tests)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
     else()
@@ -145,4 +166,25 @@ foreach(case rx_order rx_full rx_goes_round rx_counter_wrap
              boot_id_text)
     add_test(NAME link_buffer_${case} COMMAND link_buffer_tests ${case})
     set_tests_properties(link_buffer_${case} PROPERTIES LABELS "link_buffer")
+endforeach()
+
+foreach(case handshake rng_failure_keeps_link_closed open_needs_boot_and_peer
+             open_ticket_used_once open_ticket_lifetime new_offer_replaces_old
+             new_session_ends_old old_boot_refused ticket_used_once ticket_lifetime
+             new_grant_replaces_old unseen_ticket_refused delayed_move_refused
+             stop_cancels_tickets sequence_goes_up refused_move_changes_nothing
+             only_accepted_move_extends_lease new_session_stops_drive
+             new_session_keeps_brake link_loss_needs_new_session
+             frame_split_across_cycles)
+    add_test(NAME session_${case} COMMAND link_session_tests ${case})
+    set_tests_properties(session_${case} PROPERTIES LABELS "link_session")
+endforeach()
+
+foreach(case full_range_pairs both_zero_disables lease_starts_at_commit
+             out_of_range_refused_whole hardware_failure_no_ack fatal_before_commit
+             fatal_while_queued stop_brakes stop_needs_new_sequence
+             stop_wins_in_same_cycle bad_stop_does_not_block_move
+             stop_taken_when_queue_full only_fresh_move_leaves_brake)
+    add_test(NAME move_${case} COMMAND control_move_tests ${case})
+    set_tests_properties(move_${case} PROPERTIES LABELS "control_move")
 endforeach()

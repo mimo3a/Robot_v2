@@ -39,7 +39,9 @@ are attributed separately. Current task checkbox state is authoritative.
 | T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 8 deliberate parser bugs (each caught). See section T027 |
 | T028 | COMPLETE (2026-12-15): USART2 interrupt and RNG set by the owner in CubeMX; byte queues and HAL board port written; not started in firmware yet | CubeIDE build OK (owner), normal/G0/fi images PASS, host 95 PASS + 13 intentional RED (T027). No board test of UART yet. See section T028 |
 | T029 | COMPLETE (2026-12-15): frame parser, CRC, boot ID from RNG | Host 109/109 PASS (13 T027 link_framing now GREEN); normal/G0/fi PASS. Parser not yet fed by the UART; boot ID made at start but not yet checked on the board. See section T029 |
-| T030–T049 | OPEN | No completion inferred |
+| T030 | OPEN | Next: makes the T031 tests green |
+| T031 | COMPLETE (2026-12-15): session and MOVE/STOP tests written first (RED until T030) | Host 109 PASS + 34 intentional RED (21 link_session, 13 control_move); /W4 /WX clean. Tests not yet run against any implementation. See section T031 |
+| T032–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1109,6 +1111,61 @@ What exists now:
 Not done here (T024, needs the board): any timing. Real values of PE7 -> all EN Low
 (<= 200 ms for 2-4, <= 100 ms for 5), healthy DISABLED without reset, LSI min/max.
 32/79 stays a candidate until those measurements.
+
+## T031: session and MOVE/STOP tests (test-first) 2026-12-15
+
+Done before T030, as agreed with the owner (tests first). The T029 parser interface
+(RobotLinkFrame) is frozen and used as the input type. The T030 interface is not written
+yet, so the tests talk to it only through a new boundary:
+- Tests/support/session_test_adapter.h: init with boot ID (NULL = RNG failed), ready,
+  push checked frame (returns false when not taken), one control cycle at a time, inject
+  fatal fault, link loss. Replies (OFFER, OPENED, GRANT, ACK, ERR) are values, not text.
+  ERR is optional in the contract, so no test requires it; tests check "no ACK/GRANT/
+  OPENED and nothing changed" instead.
+- Tests/support/session_test_adapter_missing.c: RED placeholder (does nothing).
+  CMake cache variable ROBOT_SESSION_TEST_ADAPTER; T030 adds session_test_adapter.c.
+- Tests/support/session_test_steps.c/.h: shared steps (open_session, get_ticket,
+  move_acked, test clock, reply search). Control and fake hardware come from the existing
+  control test rig (ControlTestRig), so the hardware-failure switch is the same one.
+
+Cases, test_link_sessions.c (21): handshake (no motor effect), RNG failure keeps link
+closed, OPEN needs this boot ID + offered peer ID + offered ticket, open ticket one use,
+open ticket 100 ms ok / 101 ms refused, newest offer only, new session number larger and
+old session dead, old boot ID refused, movement ticket one use, 100/101 ms, newest grant
+only, unseen ticket, MOVE delayed 101 ms in the queue, STOP cancels earlier tickets,
+sequence (0 refused, repeat/lower refused, gaps ok), refused MOVE uses up neither ticket
+nor sequence, only an accepted MOVE extends the 500 ms (refused MOVE/TICKET/HELLO do not),
+new OPEN stops DRIVE / keeps BRAKE, after link loss motion needs a new session, MOVE split
+across two control cycles through the real T029 parser (received_ms = LF time).
+
+Cases, test_control_move.c (13): -100/0/+100 on each wheel and sign mixes with ACK fields,
+MOVE 0 0 = both wheels off (also from BRAKE), lease counted from the accepting cycle not
+from frame arrival (499 ms drive, 500 ms off), one wheel out of range refuses the whole
+MOVE (other wheel unchanged, ticket and sequence not used up), hardware write failure ->
+no ACK + FAULT_DISABLED, fatal fault before commit and while queued -> no ACK, no drive,
+STOP brakes (also before any MOVE), STOP needs a new sequence, STOP wins over MOVE in the
+same cycle in both orders (MOVE refused, its ticket invalid), wrong STOPs (old session,
+old boot, repeated number) do not block a correct MOVE, STOP is taken when the MOVE queue
+is full, only a fresh accepted MOVE leaves BRAKE (2 s of cycles, link loss, new session,
+ticket, repeated STOP and refused MOVE keep it).
+
+Choices the tests make where the contract is short (owner may change them):
+- Link loss ends the session: a new OPEN is needed (contract: "A reconnect requires new
+  OPEN, ticket and MOVE for motion").
+- The MOVE queue between tasks is bounded (a push is refused within 20 frames); STOP has
+  its own place and is always taken.
+- Control checks -100..100 again even though the parser already does.
+- MOVE 0 0 from BRAKE is a valid MOVE and turns the wheels off (contract: both-zero MOVE
+  disables; a new valid MOVE may leave BRAKE).
+- A new OPEN gives a larger session number (tasks.md: monotonic session).
+Not covered here: uint64 session/sequence/ticket overflow (needs counter seeding; T030
+must still refuse wrap), the 4 events per cycle limit, ERR codes.
+
+Results: host build /W4 /WX clean; 109 old tests PASS; 34 new tests fail with the
+intentional RED message. No firmware file changed, images not rebuilt.
+Limit: the tests are compiled but have never run against a real implementation, so a
+mistake in a test can only show up in T030. They are reviewed there before any test is
+changed, and a test change must be explained in this file.
 
 ## T029: frame parser, CRC and boot ID 2026-12-15
 
