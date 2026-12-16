@@ -22,7 +22,7 @@ ELF SHA256 and symbol-exclusion checks. Use an image only if its manifest says P
 - Test image: `Tests/build/g0-pair-probe/g0/Robot_v2_G0_PAIR_PROBE.elf`.
 - Normal image: `Tests/build/g0-pair-probe/normal/Robot_v2_NORMAL.elf`.
 - Test macro: `ROBOT_G0_PAIR_PROBE=1`. Normal build has no test symbols.
-- Test source is outside CubeIDE's normal Core/Drivers/Middlewares/USB_HOST source roots.
+- Test source is outside CubeIDE's normal Core/Drivers/Middlewares source roots.
 
 Normal images never include the probe. G0 main invokes the probe only from existing
 motorTask; it is the single normal output owner in this test profile. Fixed stimuli

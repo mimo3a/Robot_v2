@@ -14,13 +14,11 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDES = [
-    'Core/Inc', 'Tests/target', 'USB_HOST/App', 'USB_HOST/Target',
+    'Core/Inc', 'Tests/target',
     'Drivers/STM32F4xx_HAL_Driver/Inc', 'Drivers/STM32F4xx_HAL_Driver/Inc/Legacy',
     'Middlewares/Third_Party/FreeRTOS/Source/include',
     'Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2',
     'Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F',
-    'Middlewares/ST/STM32_USB_Host_Library/Core/Inc',
-    'Middlewares/ST/STM32_USB_Host_Library/Class/CDC/Inc',
     'Drivers/CMSIS/Device/ST/STM32F4xx/Include', 'Drivers/CMSIS/Include',
 ]
 
@@ -55,7 +53,7 @@ def build(profile, tools):
             obj = Path(line.strip().strip('"'))
             if obj.stem in {'robot_hw', 'robob_hardware'}:  # Renamed source, stale IDE list.
                 continue
-            if obj.parts[0] not in {'Core', 'Drivers', 'Middlewares', 'USB_HOST'}:
+            if obj.parts[0] not in {'Core', 'Drivers', 'Middlewares'}:
                 raise RuntimeError(f'Unexpected source root in objects.list: {obj}')
             # Enumerate actual filenames: .s/.S probes alias on Windows.
             choices = (ROOT / obj).parent.glob(obj.stem + '.*')

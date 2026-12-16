@@ -1611,3 +1611,46 @@ NOT been verified on this board. Do not assume the watchdog freezes under the de
 until it is confirmed (e.g. by observing that a halted debug session does not reset).
 
 T005 final preservation check passed: source/config aggregate remained B4199C0A523656312D67A112100058A0D0E92DD75056288763565728E36E574B, matching this task start including the pre-existing user edits. Full-tree git diff --check reports whitespace in the pre-existing CubeMX/ioc changes; those files were not normalized or edited. The T005-owned-file diff/whitespace check passes.
+
+## Unused board peripherals removed (CubeMX) 2026-12-16
+
+Decision by the owner: the normal firmware starts only what the motor-control spec needs.
+USB Host, I2S3 (audio codec CS43L22) and SPI1 (accelerometer LIS3DSH) were turned off in
+STM32CubeMX by the owner, and the code was generated again.
+
+Why:
+- The spec and the link contract use only USART2. Nothing in the application code used
+  USB, I2S3 or SPI1.
+- USB Host ran its own FreeRTOS task (USBH_Thread). Its stack overflow already stopped the
+  whole firmware once (see "T022 board validation", part A).
+- A failed I2S3 or SPI1 setup called Error_Handler() and stopped the start of the board.
+
+What CubeMX changed (checked with git diff):
+- main.c: MX_I2S3_Init, MX_SPI1_Init and MX_USB_HOST_Init are gone. hi2s3 and hspi1 are gone.
+  No USER CODE block changed.
+- stm32f4xx_it.c/.h: OTG_FS_IRQHandler is gone.
+- stm32f4xx_hal_conf.h: I2S, SPI and HCD (USB host) HAL modules are off.
+- The USB_HOST folder, the USB Host library and the HAL I2S/SPI/HCD/USB driver files were deleted.
+- Not changed: SystemClock_Config, the 48 MHz PLLQ clock that RNG needs, RNG, IWDG
+  (prescaler 32, reload 79), USART2, TIM1-TIM4, motor EN pins PD0-PD3, PE3, PE1, PC0, PD5.
+
+Second CubeMX pass (same day): the owner set the leftover labelled pins PA4-PA7, PC7, PC10,
+PC12, PC3 and PB10 to Reset_State. MX_GPIO_Init no longer sets them up, so they stay in their
+reset state (input, no pull resistor) and drive nothing.
+
+Note on PE3 (CS, chip select of the on-board accelerometer): CubeMX sets it as an output and
+drives it Low at start, as before this change. Low selects the accelerometer's SPI mode. With
+SPI1 off this does nothing harmful to the MCU. If an external module is later connected to the
+same SPI1 pins, PE3 must be driven High so the on-board sensor stays silent.
+
+Project files changed by the agent:
+- Tests/target/build_g0_pair_probe.py: removed the USB_HOST and USB Host library include
+  paths and the USB_HOST source root.
+- Tests/target/G0_PAIR_PROBE.md: source root list updated.
+
+Checks:
+- ARM images after the second pass: normal 37bbf42d4496..., g0 a67499d5943b...,
+  fi 6b47f97f6bae... - all PASS. Normal image: text 36800 B, bss 24896 B.
+- Host tests: 109/109 PASS (the 34 T031 tests stay RED until T030, as planned).
+- Not yet checked on the board: LD4 blinks and no watchdog reset after flashing
+  (motor power disconnected).
