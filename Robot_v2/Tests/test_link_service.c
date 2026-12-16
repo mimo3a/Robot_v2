@@ -1,0 +1,494 @@
+/* T033: PC tests for the bench link service (robot_link_service.c).
+ *
+ * These tests go through the whole path, as on the board:
+ *   text bytes in (fake UART) -> parser -> inbox -> session cycle
+ *   -> real control code and fake motor hardware -> reply text out.
+ *
+ * Words used here:
+ *   boot ID   - random 32-digit number the MCU makes at every start.
+ *   session   - number from OPENED; every MOVE/STOP must carry it.
+ *   sequence  - MOVE/STOP number from the peer; must go up in a session.
+ *
+ * Every test case is a function that returns 0 when it passes.
+ */
+#include "control_test_adapter.h"
+#include "fake_link_board.h"
+#include "robot_link_service.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Stop the test case and print the failed line when a condition is false. */
+#define CHECK(condition) do { \
+    if (!(condition)) { \
+        fprintf(stderr, "line %d: %s\n", __LINE__, #condition); \
+        return 1; \
+    } \
+} while (0)
+
+#define BOOT "0123456789ABCDEF0123456789ABCDEF"
+#define PEER "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+/* Large, so they live here and not on the stack. */
+static RobotLinkService service;
+static ControlTestRig rig;
+static uint32_t now_ms;
+
+/* ------------------------------------------------------------------------
+ * Small steps
+ * ------------------------------------------------------------------------ */
+
+/* Fresh board: control ready, link open with boot ID BOOT, clock at 1000 ms. */
+static void start(void)
+{
+    fake_link_board_reset();
+    control_test_init(&rig);
+    (void)control_test_ready(&rig);
+    robot_link_service_init(&service, BOOT);
+    now_ms = 1000u;
+}
+
+/* One control cycle now. */
+static void cycle(void)
+{
+    robot_link_service_cycle(&service, &rig.control, now_ms);
+    control_test_observe(&rig);
+}
+
+/* Let the clock run with one cycle every 10 ms. */
+static void run_ms(uint32_t milliseconds)
+{
+    for (uint32_t passed = 0u; passed < milliseconds; passed += 10u) {
+        now_ms = now_ms + 10u;
+        cycle();
+    }
+}
+
+/* The peer sends one frame: body + '*' + CRC + LF. It arrives now. */
+static void peer_sends(const char *body)
+{
+    char line[300];
+    unsigned long crc = (unsigned long)robot_link_crc32(body, strlen(body));
+
+    snprintf(line, sizeof(line), "%s*%08lX\n", body, crc);
+    fake_link_board_receive_text(line, now_ms);
+}
+
+/* True when a sent line has a correct CRC and ends with LF. */
+static bool line_is_valid(const char *line)
+{
+    const char *star = strrchr(line, '*');
+    char expected[16];
+    size_t body_length;
+
+    if (star == NULL) {
+        return false;
+    }
+    body_length = (size_t)(star - line);
+    snprintf(expected, sizeof(expected), "*%08lX\n",
+             (unsigned long)robot_link_crc32(line, body_length));
+    return strcmp(star, expected) == 0;
+}
+
+/* Copy field number "index" (0 = "V1") of a sent line, without the CRC part.
+ * Fields are separated by single spaces; the body ends at '*'. */
+static void field_of(const char *line, unsigned index, char *out, size_t out_size)
+{
+    unsigned current = 0u;
+    size_t used = 0u;
+
+    out[0] = '\0';
+    for (size_t i = 0u; line[i] != '\0' && line[i] != '*'; ++i) {
+        if (line[i] == ' ') {
+            current = current + 1u;
+            continue;
+        }
+        if (current == index && used + 1u < out_size) {
+            out[used] = line[i];
+            used = used + 1u;
+            out[used] = '\0';
+        }
+    }
+}
+
+/* The newest sent line starts with this text. */
+static bool newest_line_starts_with(const char *text)
+{
+    uint32_t count = fake_link_board_sent_count();
+    if (count == 0u) {
+        return false;
+    }
+    return strncmp(fake_link_board_sent(count - 1u), text, strlen(text)) == 0;
+}
+
+/* HELLO -> OFFER, OPEN -> OPENED. Returns the session number, 0 on failure. */
+static unsigned long long open_session(void)
+{
+    char open_ticket[32];
+    char session[32];
+    char body[200];
+
+    fake_link_board_clear_sent();
+    peer_sends("V1 HELLO " PEER);
+    cycle();
+    if (fake_link_board_sent_count() != 1u) {
+        return 0u;
+    }
+    field_of(fake_link_board_sent(0u), 4u, open_ticket, sizeof(open_ticket));
+
+    snprintf(body, sizeof(body), "V1 OPEN " BOOT " " PEER " %s", open_ticket);
+    peer_sends(body);
+    cycle();
+    if (!newest_line_starts_with("V1 OPENED " BOOT " " PEER " ")) {
+        return 0u;
+    }
+    field_of(fake_link_board_sent(1u), 4u, session, sizeof(session));
+    fake_link_board_clear_sent();
+    return strtoull(session, NULL, 10);
+}
+
+/* Send a MOVE in this session and run one cycle. */
+static void move(unsigned long long session, unsigned long long sequence, int left, int right)
+{
+    char body[200];
+    snprintf(body, sizeof(body), "V1 MOVE " BOOT " %llu %llu %d %d", session, sequence, left, right);
+    peer_sends(body);
+    cycle();
+}
+
+/* Send a STOP in this session and run one cycle. */
+static void stop(unsigned long long session, unsigned long long sequence)
+{
+    char body[200];
+    snprintf(body, sizeof(body), "V1 STOP " BOOT " %llu %llu", session, sequence);
+    peer_sends(body);
+    cycle();
+}
+
+/* The expected ACK text without the CRC part. */
+static void expected_ack(char *out, size_t out_size, unsigned long long session,
+                         unsigned long long sequence, const char *state)
+{
+    snprintf(out, out_size, "V1 ACK " BOOT " %llu %llu %s*", session, sequence, state);
+}
+
+static bool both_wheels_off(void)
+{
+    for (int i = 0; i < ROBOT_WHEEL_COUNT; ++i) {
+        RobotActuatorState wheel = rig.control.outputs.wheel[i];
+        if (wheel.mode != ROBOT_MOTOR_DISABLED || wheel.enable_requested) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------------------
+ * Test cases
+ * ------------------------------------------------------------------------ */
+
+/* HELLO gets one OFFER line with boot ID, peer ID, an open ticket and a CRC. */
+static int hello_gets_offer(void)
+{
+    char field[64];
+
+    start();
+    peer_sends("V1 HELLO " PEER);
+    cycle();
+
+    CHECK(fake_link_board_sent_count() == 1u);
+    CHECK(line_is_valid(fake_link_board_sent(0u)));
+    CHECK(newest_line_starts_with("V1 OFFER " BOOT " " PEER " "));
+    field_of(fake_link_board_sent(0u), 4u, field, sizeof(field));
+    CHECK(strlen(field) > 0u);
+    return 0;
+}
+
+/* The whole way: open, MOVE drives with ACK DRIVE, STOP brakes with ACK BRAKE,
+ * MOVE 0 0 gives READY_DISABLED. */
+static int open_move_stop(void)
+{
+    unsigned long long session;
+    char expected[200];
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    move(session, 1u, 30, -30);
+    CHECK(fake_link_board_sent_count() == 1u);
+    CHECK(line_is_valid(fake_link_board_sent(0u)));
+    expected_ack(expected, sizeof(expected), session, 1u, "DRIVE");
+    CHECK(strncmp(fake_link_board_sent(0u), expected, strlen(expected)) == 0);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+    CHECK(rig.control.outputs.wheel[ROBOT_WHEEL_LEFT].demand_percent == 30);
+    CHECK(rig.control.outputs.wheel[ROBOT_WHEEL_RIGHT].demand_percent == -30);
+
+    stop(session, 2u);
+    expected_ack(expected, sizeof(expected), session, 2u, "BRAKE");
+    CHECK(strncmp(fake_link_board_sent(1u), expected, strlen(expected)) == 0);
+    CHECK(rig.control.state == ROBOT_CONTROL_BRAKE);
+
+    move(session, 3u, 0, 0);
+    expected_ack(expected, sizeof(expected), session, 3u, "READY_DISABLED");
+    CHECK(strncmp(fake_link_board_sent(2u), expected, strlen(expected)) == 0);
+    CHECK(both_wheels_off());
+    return 0;
+}
+
+/* A frame with a wrong CRC gets no reply and moves nothing. */
+static int bad_crc_ignored(void)
+{
+    unsigned long long session;
+    char line[200];
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    snprintf(line, sizeof(line), "V1 MOVE " BOOT " %llu 1 30 30*00000000\n", session);
+    fake_link_board_receive_text(line, now_ms);
+    cycle();
+
+    CHECK(fake_link_board_sent_count() == 0u);
+    CHECK(rig.drive_apply_count == 0u);
+    CHECK(both_wheels_off());
+    return 0;
+}
+
+/* A frame that arrives in two parts across two cycles still works. */
+static int frame_over_two_cycles(void)
+{
+    unsigned long long session;
+    char body[200];
+    char line[220];
+    char first[220];
+    size_t half;
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    snprintf(body, sizeof(body), "V1 MOVE " BOOT " %llu 1 20 20", session);
+    snprintf(line, sizeof(line), "%s*%08lX\n", body,
+             (unsigned long)robot_link_crc32(body, strlen(body)));
+    half = strlen(line) / 2u;
+    memcpy(first, line, half);
+    first[half] = '\0';
+
+    fake_link_board_receive_text(first, now_ms);
+    cycle();
+    CHECK(fake_link_board_sent_count() == 0u);
+
+    now_ms = now_ms + 10u;
+    fake_link_board_receive_text(line + half, now_ms);
+    cycle();
+    CHECK(fake_link_board_sent_count() == 1u);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+    return 0;
+}
+
+/* A UART error while driving: DRIVE turns off at the next cycle and the
+ * session is closed. */
+static int uart_error_ends_drive(void)
+{
+    unsigned long long session;
+
+    start();
+    session = open_session();
+    move(session, 1u, 40, 40);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+
+    fake_link_board_add_uart_error();
+    now_ms = now_ms + 10u;
+    cycle();
+    CHECK(rig.control.state != ROBOT_CONTROL_DRIVE);
+    CHECK(both_wheels_off());
+
+    /* The old session does not accept a MOVE any more. */
+    fake_link_board_clear_sent();
+    move(session, 2u, 40, 40);
+    CHECK(fake_link_board_sent_count() == 0u);
+    CHECK(both_wheels_off());
+    return 0;
+}
+
+/* Received bytes were lost (RX queue overflow): same as a UART error. */
+static int rx_overflow_ends_drive(void)
+{
+    unsigned long long session;
+
+    start();
+    session = open_session();
+    move(session, 1u, 40, 40);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+
+    fake_link_board_add_rx_overflow();
+    now_ms = now_ms + 10u;
+    cycle();
+    CHECK(both_wheels_off());
+    return 0;
+}
+
+/* Errors from before the start do not break the first session: the first
+ * cycle reports them as one link loss, but then no session is open yet. */
+static int old_errors_ignored(void)
+{
+    unsigned long long session;
+
+    fake_link_board_reset();
+    fake_link_board_add_uart_error();
+    fake_link_board_add_rx_overflow();
+    control_test_init(&rig);
+    (void)control_test_ready(&rig);
+    robot_link_service_init(&service, BOOT);
+    now_ms = 1000u;
+
+    session = open_session();
+    CHECK(session != 0u);
+    move(session, 1u, 40, 40);
+    run_ms(100u);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+    return 0;
+}
+
+/* No new MOVE: after 500 ms the motors turn off by themselves. */
+static int lease_runs_out(void)
+{
+    unsigned long long session;
+
+    start();
+    session = open_session();
+    move(session, 1u, 50, 50);
+
+    run_ms(490u);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+    run_ms(10u);
+    CHECK(rig.control.state != ROBOT_CONTROL_DRIVE);
+    CHECK(both_wheels_off());
+    return 0;
+}
+
+/* Without a boot ID (RNG failure) the link stays closed: no reply at all. */
+static int closed_without_boot_id(void)
+{
+    fake_link_board_reset();
+    control_test_init(&rig);
+    (void)control_test_ready(&rig);
+    robot_link_service_init(&service, NULL);
+    now_ms = 1000u;
+
+    peer_sends("V1 HELLO " PEER);
+    cycle();
+    CHECK(fake_link_board_sent_count() == 0u);
+    CHECK(both_wheels_off());
+    return 0;
+}
+
+/* The TX queue is full: the reply is lost and counted, nothing else breaks.
+ * (The contract says an ACK is not guaranteed; the peer sees a missing ACK.) */
+static int full_tx_counts_dropped_reply(void)
+{
+    start();
+    fake_link_board_refuse_sends(true);
+
+    peer_sends("V1 HELLO " PEER);
+    cycle();
+    CHECK(service.replies_dropped == 1u);
+
+    fake_link_board_refuse_sends(false);
+    peer_sends("V1 HELLO " PEER);
+    cycle();
+    CHECK(fake_link_board_sent_count() == 1u);
+    return 0;
+}
+
+/* More than 4 normal frames before one cycle: 4 are handled, the rest are
+ * refused and counted. */
+static int fifth_frame_refused(void)
+{
+    start();
+    for (int i = 0; i < 5; ++i) {
+        peer_sends("V1 HELLO " PEER);
+    }
+    cycle();
+    CHECK(fake_link_board_sent_count() == 4u);
+    CHECK(service.frames_refused == 1u);
+    return 0;
+}
+
+/* The largest numbers are written in full (20 digits for uint64). */
+static int largest_numbers_in_text(void)
+{
+    RobotSessionReply reply;
+    char line[ROBOT_LINK_MAX_WIRE_BYTES];
+    size_t length;
+    const char *expected = "V1 ACK " BOOT " 18446744073709551615 18446744073709551615 FAULT_DISABLED*";
+
+    memset(&reply, 0, sizeof(reply));
+    reply.kind = ROBOT_SESSION_REPLY_ACK;
+    memcpy(reply.boot_id, BOOT, 33u);
+    reply.session = UINT64_MAX;
+    reply.sequence = UINT64_MAX;
+    reply.state = ROBOT_CONTROL_FAULT_DISABLED;
+
+    length = robot_link_service_format_reply(&reply, line);
+    CHECK(length > 0u);
+    CHECK(length < ROBOT_LINK_MAX_WIRE_BYTES);
+    line[length] = '\0';
+    CHECK(strncmp(line, expected, strlen(expected)) == 0);
+    CHECK(line_is_valid(line));
+
+    /* Zero is written as "0". */
+    reply.session = 0u;
+    reply.sequence = 0u;
+    reply.state = ROBOT_CONTROL_INIT_DISABLED;
+    length = robot_link_service_format_reply(&reply, line);
+    line[length] = '\0';
+    expected = "V1 ACK " BOOT " 0 0 INIT_DISABLED*";
+    CHECK(strncmp(line, expected, strlen(expected)) == 0);
+    return 0;
+}
+
+
+/* ------------------------------------------------------------------------
+ * Test runner: CTest passes the case name as the only argument.
+ * ------------------------------------------------------------------------ */
+
+typedef struct {
+    const char *name;
+    int (*run)(void);
+} TestCase;
+
+static const TestCase test_cases[] = {
+    {"hello_gets_offer", hello_gets_offer},
+    {"open_move_stop", open_move_stop},
+    {"bad_crc_ignored", bad_crc_ignored},
+    {"frame_over_two_cycles", frame_over_two_cycles},
+    {"uart_error_ends_drive", uart_error_ends_drive},
+    {"rx_overflow_ends_drive", rx_overflow_ends_drive},
+    {"old_errors_ignored", old_errors_ignored},
+    {"lease_runs_out", lease_runs_out},
+    {"closed_without_boot_id", closed_without_boot_id},
+    {"full_tx_counts_dropped_reply", full_tx_counts_dropped_reply},
+    {"fifth_frame_refused", fifth_frame_refused},
+    {"largest_numbers_in_text", largest_numbers_in_text},
+};
+
+int main(int argc, char **argv)
+{
+    const size_t case_count = sizeof(test_cases) / sizeof(test_cases[0]);
+
+    if (argc != 2) {
+        fputs("Give one link service case name.\n", stderr);
+        return 2;
+    }
+    for (size_t i = 0u; i < case_count; ++i) {
+        if (strcmp(argv[1], test_cases[i].name) == 0) {
+            return test_cases[i].run();
+        }
+    }
+    fputs("Unknown link service case.\n", stderr);
+    return 2;
+}

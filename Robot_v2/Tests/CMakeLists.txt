@@ -44,6 +44,15 @@ add_executable(hw_brake_tests test_hw_brake.c "${ROBOT_HARDWARE_TEST_ADAPTER}"
 target_include_directories(hw_brake_tests PRIVATE support ../Core/Inc)
 target_link_libraries(hw_brake_tests PRIVATE fake_robot_hw)
 
+# Bench link service (T033): text in -> parser -> session -> control -> text out.
+# The UART board functions are replaced by support/fake_link_board.c.
+add_executable(link_service_tests test_link_service.c support/fake_link_board.c
+    "${ROBOT_CONTROL_TEST_ADAPTER}" support/hardware_test_adapter.c
+    ../Core/Src/robot_hardware.c ../Core/Src/robot_control.c ../Core/Src/robot_link.c
+    ../Core/Src/robot_session.c ../Core/Src/robot_link_service.c)
+target_include_directories(link_service_tests PRIVATE support ../Core/Inc)
+target_link_libraries(link_service_tests PRIVATE fake_robot_hw)
+
 # Driving outputs: percent -> direction and duty (T032).
 add_executable(hw_drive_tests test_hw_drive.c "${ROBOT_HARDWARE_TEST_ADAPTER}"
     ../Core/Src/robot_hardware.c)
@@ -102,7 +111,7 @@ foreach(target link_session_tests control_move_tests)
     target_link_libraries(${target} PRIVATE fake_robot_hw)
 endforeach()
 
-foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests g0_probe_tests
+foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests link_service_tests g0_probe_tests
                fault_injection_tests link_framing_tests link_buffer_tests
                link_session_tests control_move_tests)
     if(MSVC)
@@ -208,4 +217,12 @@ foreach(case full_range_pairs both_zero_disables lease_starts_at_commit
              stop_taken_when_queue_full only_fresh_move_leaves_brake)
     add_test(NAME move_${case} COMMAND control_move_tests ${case})
     set_tests_properties(move_${case} PROPERTIES LABELS "control_move")
+endforeach()
+
+foreach(case hello_gets_offer open_move_stop bad_crc_ignored frame_over_two_cycles
+             uart_error_ends_drive rx_overflow_ends_drive old_errors_ignored
+             lease_runs_out closed_without_boot_id full_tx_counts_dropped_reply
+             fifth_frame_refused largest_numbers_in_text)
+    add_test(NAME service_${case} COMMAND link_service_tests ${case})
+    set_tests_properties(service_${case} PROPERTIES LABELS "link_service")
 endforeach()

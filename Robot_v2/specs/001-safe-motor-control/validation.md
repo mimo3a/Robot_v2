@@ -42,7 +42,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T030 | COMPLETE (2026-12-16): sessions, tickets, MOVE/STOP commit in robot_session.c + robot_control_move | Host 146/146 PASS (all 37 session/move cases green, 3 added in T030); ARM normal/g0/fi PASS with -Werror. Not yet called from main.c (T033). See section T030 |
 | T031 | COMPLETE (2026-12-15): session and MOVE/STOP tests written first (RED until T030) | Host 109 PASS + 34 intentional RED (21 link_session, 13 control_move); /W4 /WX clean. Tests not yet run against any implementation. See section T031 |
 | T032 | COMPLETE (2026-12-16, software only): direction/duty adapter, period check, same-direction duty change keeps EN high (owner decision) | Host 160/160 PASS; ARM normal/g0/fi PASS. Physical skew (D-SKEW) and real output traces not measured. See section T032 |
-| T033–T049 | OPEN | No completion inferred |
+| T033 | COMPLETE (2026-12-16, software only): bench link wired into motorTask (robot_link_service.c); blocking status text removed; motorTask stack 2048 B | Host 169/169 PASS; ARM normal/g0/fi PASS. Nothing flashed; no UART traffic, STOP latency or lease measured on the board (T035). See section T033 |
+| T034–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1167,6 +1168,54 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T033: bench link in the firmware 2026-12-16
+
+New portable module Core/Src/robot_link_service.c (+ .h), no HAL. motorTask calls
+robot_link_service_cycle() once per 10 ms cycle, in place of robot_control_tick(). One call:
+1. compares the board UART error and RX overflow counters with the last values; a change
+   reports a link loss (session ends, DRIVE off, BRAKE kept);
+2. reads every waiting received byte (bounded by the 512-byte RX queue) through the T029
+   parser and pushes complete frames into the session inbox (full inbox: frame refused and
+   counted in frames_refused);
+3. runs robot_session_cycle() (STOP first, fatal check and 500 ms lease via
+   robot_control_tick inside, then HELLO/OPEN/MOVE);
+4. writes each reply (OFFER, OPENED, ACK with state name) as `V1 ... *CRC8HEX\n` and puts it
+   into the TX queue; the UART sends by interrupt (robot_link_stm32.c, unchanged). A reply
+   that does not fit is dropped and counted (replies_dropped); the peer then sees no ACK.
+Inbox writer and reader are the same task (motorTask), so they never run at the same time
+(the T030 note is satisfied). Numbers are written without snprintf (newlib-nano has no
+64-bit printf by default).
+
+main.c (USER CODE blocks only): link opens in motorTask after control is ready, only if the
+boot ID is ready and robot_link_board_start() succeeds; otherwise the session code gets NULL
+and stays closed (no session, no MOVE; the lease check still runs). In the G0 probe image the
+link stays closed so the probe is the only output owner. The old blocking
+HAL_UART_Transmit("Motor: ...") in defaultTask and the motorState variable are removed;
+defaultTask only blinks LD4. LEFT_MOTOR_TEST stays 0.
+Stack: motorTask raised from 1024 to 2048 bytes. Deepest chain (from -fstack-usage) is MOVE
+from the link down to the timer commit, about 770 B, plus up to 104 B for an FPU interrupt
+frame. RX path about 600 B. FreeRTOS heap 15360 B, all tasks about 4.7 KB. New static RAM for
+linkService about 2.5 KB (bss 27360 B normal image).
+
+Tests (Tests/test_link_service.c, label link_service, 12 cases, real parser/session/control
+with fake UART board support/fake_link_board.c and fake motor hardware): HELLO -> OFFER line
+with valid CRC; open + MOVE (ACK DRIVE) + STOP (ACK BRAKE) + MOVE 0 0 (ACK READY_DISABLED);
+bad CRC ignored; frame split over two cycles; UART error and RX overflow end DRIVE and close the
+session; errors from before the start do not break the first session; lease runs out after
+500 ms without MOVE; no boot ID = no reply; full TX queue counts a dropped reply; fifth normal
+frame in one cycle refused and counted; uint64 maximum and 0 written in full. All passed on
+the first run. Deliberately broken code was caught: UART errors ignored (1 test), RX overflow
+ignored (1), CRC over one byte less (3), number digits reversed (1), refused frame not counted
+(1), dropped reply not counted (1). A start-time copy of the error counters was not caught; it
+was found to be unnecessary (no session can be open in the first cycle) and removed.
+Results: host 169/169 PASS; ARM normal 063197d6d4b4..., g0 e316b949a35e..., fi 91129e7ab310...
+all PASS (-Wextra -Werror for robot_link_service.c). After this change the CubeIDE Debug build
+must be run once so Debug/objects.list knows robot_link_service.o.
+
+Not measured (T035, board, motor power off): real UART round trip HELLO..ACK, STOP to BRAKE
+start <=100 ms (software: next 10 ms cycle), lease end -> EN low <=600 ms, behaviour under
+bursts and real UART errors, stack high-water mark of motorTask.
 
 ## Movement tickets removed (owner decision) 2026-12-16
 

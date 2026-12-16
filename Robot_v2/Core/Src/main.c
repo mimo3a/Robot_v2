@@ -28,6 +28,7 @@
 #include "robot_control.h"
 #include "robot_link.h"
 #include "robot_link_stm32.h"
+#include "robot_link_service.h"
 #if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
 #include "robot_g0_pair_probe.h"
 #endif
@@ -100,15 +101,12 @@ const osThreadAttr_t defaultTask_attributes = {
 };
 /* USER CODE BEGIN PV */
 
-typedef enum
-{
-  MOTOR_STATE_WAITING,
-  MOTOR_STATE_FORWARD,
-  MOTOR_STATE_DISABLED
-} MotorState_t;
-
-static volatile MotorState_t motorState = MOTOR_STATE_WAITING;
 static RobotControl motorControl; /* Only motorTask owns normal runtime outputs. */
+
+/* Bench link on USART2 (T033): parser, inbox, session and reply text.
+ * Only motorTask uses it, once per 10 ms cycle. Static, not on the stack,
+ * because it holds about 3 KB (frames and replies). */
+static RobotLinkService linkService;
 
 /* Boot ID of the bench link: a new random 32-digit hex number at every start
  * (T029). Frames that carry an older boot ID, from before a restart, are
@@ -121,7 +119,16 @@ static bool bootIdReady;
 osThreadId_t motorTaskHandle;
 const osThreadAttr_t motorTask_attributes = {
   .name = "motorTask",
-  .stack_size = 1024, /* Shared UIF-wait/diagnostic call chain exceeds512B in G0. */
+  /* 2048 bytes (T033). The deepest call chain is a MOVE from the bench link
+   * down to the timer commit: about 770 bytes measured with -fstack-usage
+   * (StartMotorTask -> robot_link_service_cycle -> robot_session_cycle ->
+   * handle_move -> robot_control_move -> robot_hw_apply_pair -> commit_pair
+   * -> robot_hw_port_commit -> UIF wait), plus up to 104 bytes when an
+   * interrupt saves the FPU (floating-point unit) registers on this stack.
+   * 1024 bytes would leave too little room; 2048 leaves more than half free.
+   * The FreeRTOS heap (15360 bytes) still has room: all four tasks together
+   * use about 4.7 KB. */
+  .stack_size = 2048,
   .priority = (osPriority_t) osPriorityNormal,
 };
 
@@ -834,7 +841,6 @@ void StartMotorTask(void *argument)
     {
         Error_Handler();
     }
-    motorState = MOTOR_STATE_DISABLED;
 
     /* The configured RTOS tick is 1 kHz; do not silently reinterpret ms. */
     if (osKernelGetTickFreq() != 1000U)
@@ -845,6 +851,25 @@ void StartMotorTask(void *argument)
                        LEFT_ENCODER_HARDWARE_VERIFIED, LEFT_ENCODER_RATE_VERIFIED);
     robot_encoder_init(&rightEncoder, 16U, -1,
                        RIGHT_ENCODER_HARDWARE_VERIFIED, RIGHT_ENCODER_RATE_VERIFIED);
+    /* Open the bench link (T033). It needs the boot ID from the RNG and a
+     * running UART receive. If either is missing, the link stays closed:
+     * no session can be opened, so no MOVE is ever accepted. The lease
+     * check still runs every cycle. */
+#if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
+    /* G0 test image: the pair probe is the only one that changes the
+     * outputs, so the bench link stays closed here. */
+    robot_link_service_init(&linkService, NULL);
+#else
+    if (bootIdReady && robot_link_board_start())
+    {
+        robot_link_service_init(&linkService, bootId);
+    }
+    else
+    {
+        robot_link_service_init(&linkService, NULL);
+    }
+#endif
+
     Encoder_CaptureAndPublish(); /* Establish baseline before integrating. */
     uint32_t wakeTick = osKernelGetTickCount();
 
@@ -862,7 +887,10 @@ void StartMotorTask(void *argument)
             Error_Handler();
         }
         Encoder_CaptureAndPublish();
-        robot_control_tick(&motorControl, HAL_GetTick());
+        /* Bench link: read frames, handle STOP/MOVE, check the 500 ms lease
+         * and the fatal latch (robot_control_tick runs inside), send replies.
+         * Nothing in it waits for the UART. */
+        robot_link_service_cycle(&linkService, &motorControl, HAL_GetTick());
 
 #if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
         /* Separate G0 image only. Same output owner, manual arm, no motor power. */
@@ -893,33 +921,14 @@ void StartDefaultTask(void *argument)
   /* USER CODE BEGIN 5 */
   (void)argument;
   /* Infinite loop */
+  /* Only blink LD4 (green LED) to show that the RTOS (real-time operating
+   * system) is running. The old blocking "Motor: ..." text on USART2 is
+   * gone (T033): USART2 now carries only bench link frames, and the motor
+   * state is reported in ACK replies (later also in STATE telemetry, T038). */
   for(;;)
   {
-	  const char *message;
-
-	  switch (motorState)
-	  {
-	    case MOTOR_STATE_FORWARD:
-	      message = "Motor: forward\r\n";
-	      break;
-	    case MOTOR_STATE_DISABLED:
-	      message = "Motor: disabled\r\n";
-	      break;
-	    case MOTOR_STATE_WAITING:
-	    default:
-	      message = "Motor: waiting\r\n";
-	      break;
-	  }
-
-	  HAL_GPIO_TogglePin(GPIOD, LD4_Pin);
-	  HAL_UART_Transmit(
-	         &huart2,
-	         (uint8_t *)message,
-	         strlen(message),
-	         100
-	     );
-
-	  osDelay(500);
+    HAL_GPIO_TogglePin(GPIOD, LD4_Pin);
+    osDelay(500);
   }
   /* USER CODE END 5 */
 }
