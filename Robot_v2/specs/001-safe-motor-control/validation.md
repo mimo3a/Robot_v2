@@ -41,7 +41,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T029 | COMPLETE (2026-12-15): frame parser, CRC, boot ID from RNG | Host 109/109 PASS (13 T027 link_framing now GREEN); normal/G0/fi PASS. Parser not yet fed by the UART; boot ID made at start but not yet checked on the board. See section T029 |
 | T030 | COMPLETE (2026-12-16): sessions, tickets, MOVE/STOP commit in robot_session.c + robot_control_move | Host 146/146 PASS (all 37 session/move cases green, 3 added in T030); ARM normal/g0/fi PASS with -Werror. Not yet called from main.c (T033). See section T030 |
 | T031 | COMPLETE (2026-12-15): session and MOVE/STOP tests written first (RED until T030) | Host 109 PASS + 34 intentional RED (21 link_session, 13 control_move); /W4 /WX clean. Tests not yet run against any implementation. See section T031 |
-| T032–T049 | OPEN | No completion inferred |
+| T032 | COMPLETE (2026-12-16, software only): direction/duty adapter, period check, same-direction duty change keeps EN high (owner decision) | Host 160/160 PASS; ARM normal/g0/fi PASS. Physical skew (D-SKEW) and real output traces not measured. See section T032 |
+| T033–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1166,6 +1167,71 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T032: direction and duty adapter 2026-12-16
+
+Most of the adapter already existed from T014/T016 (robot_hw_apply_pair): whole-pair check,
+EN low -> zero PWM committed -> new PWM committed -> EN high, one active input per driver,
+duty = period * |percent| / 100 with 100 % = ARR + 1. T032 adds a dedicated test suite and
+closes one gap.
+
+Gap found: a timer period below 100 counts would turn 1 % into 0 counts. Then EN goes high
+with both PWM inputs at 0, which is BRAKE on the BTS7960, not driving. The real setup
+(ARR = 99, 100 counts, checked by robot_hw_port_config_valid) cannot reach this, but the
+portable code must not brake silently. Change in Core/Src/robot_hardware.c:
+- period_usable(): period must be 100..65535 counts (1 % >= 1 count; ARR + 1 fits the
+  16-bit compare register). Otherwise the change fails with both EN low (fail_disabled),
+  like the old "period 0 or > 65535" check.
+- duty_counts() and en_pins_of() helpers; the forward/reverse write is a plain if/else.
+  No other behavior change.
+
+New tests (Tests/test_hw_drive.c, label hw_drive, 10 cases, real robot_hardware.c with the
+fake port): independent signs (L+/R- and L-/R+), zero wheel off (EN low, 0/0), every
+percent -100..100 gives exactly |percent| counts on the right input (period 100),
+period 168: 100 % = 168 (ARR + 1), 50 % = 84, 1 % = 1; period 99 refused (was RED before
+the fix); period 65536 refused; same-direction duty change goes through EN low first;
+one wheel turns round while the other keeps its value; same pair again gives no EN pulse;
+drive -> both zero = all EN low. Every case also walks through all recorded steps: never
+both inputs of one driver above 0, outputs written/committed only while that wheel's EN is
+low, applied = written when EN goes high.
+Test support: HardwareTestRig.period_counts (default 100) so the fake port can report
+other periods.
+
+Results: host 156/156 PASS (/W4 /WX). ARM normal 89adf267f946..., g0 17976428e2420...,
+fi 1eb520852a7f... all PASS (-Wextra -Werror). Stack: robot_hw_apply_pair 136 B.
+
+Meaning of "nonblocking committed-output transition" here: apply never waits without a
+bound (UIF wait inside the 1000 us stage guard, no RTOS/UART waits).
+
+Owner decision 2026-12-16: a new duty in the SAME direction keeps the drivers on.
+Before, every changed pair dropped EN for one short stage (up to 10 short EN-low gaps per
+second at 10 Hz MOVE). Now:
+- Duty-only path (change_duty_only): used when every wheel either stays exactly the same
+  or keeps FORWARD->FORWARD / REVERSE->REVERSE. It writes the new duty to the active input,
+  writes 0 to the other input again, then commits with the same forced update + bounded
+  UIF wait as before (commit_pair). EN stays high. Commit failure or fatal fault -> both EN
+  low (fail_disabled), as before. Safe because the active input never changes while EN is
+  high, the inactive input stays 0, and timer preload makes the new duty active only at
+  the update event. The forced update starts a new PWM period early (one shorter period).
+- Everything else keeps the safe order (EN low -> zero committed -> new committed -> EN
+  high): start from off, turning round, BRAKE entry/exit, going to off, and any pair where
+  one wheel needs it (then both EN go low).
+Tests (test_hw_drive.c, now 14 cases): same_direction_keeps_enable (no inhibit, EN high in
+every step), duty_change_commit_failure, duty_change_fatal_fault, mixed_change_uses_safe_order,
+start_from_off_uses_safe_order; one_wheel_turns_round now also requires an inhibit. The
+step checker was changed: while a wheel's EN stays high its active input must not change
+(written or applied); both inputs never on. Before the code change
+same_direction_keeps_enable failed (RED), as expected. Deliberately broken code was caught:
+turning round with EN on (16 tests fail), starting from off with EN on (10), duty path
+without commit (5). Code restored after the check.
+Contract updated: contracts/hardware.md, electrical state contract.
+Results: host 160/160 PASS; ARM normal e24a82299f5c..., g0 5e0c4122c1cb..., fi 2ef70ff06f41...
+all PASS. Stack: robot_hw_apply_pair 136 B, change_duty_only 40 B.
+Still to measure on the board (G0, motor power off): no EN gap on a same-direction duty
+change; PWM shows the new duty from the next period; no output on the inactive input.
+
+Not proven: physical skew between the wheels (D-SKEW <= 1 ms) and the real EN/PWM
+waveforms. Software pair acceptance is not a simultaneous physical update. Needs G0 traces.
 
 ## T030: sessions, tickets and MOVE/STOP commit 2026-12-16
 

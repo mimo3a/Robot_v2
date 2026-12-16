@@ -39,6 +39,10 @@ typedef struct {
     bool fail_commit;
     uint32_t fail_commit_wheel;
     uint32_t write_delay_us;
+    /* Timer period in counts (ARR + 1) that the fake port reports for both
+     * wheels. hardware_test_init sets 100, like the real TIM1/TIM3 setup
+     * (ARR = 99). T032 tests change it to check other periods. */
+    uint32_t period_counts;
     bool timing_valid;
     uint32_t clock_us;
     uint32_t commit_delay_us[ROBOT_WHEEL_COUNT];

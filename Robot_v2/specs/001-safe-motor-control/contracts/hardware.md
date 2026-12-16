@@ -65,6 +65,10 @@ startup/assert hooks remain T019. All physical timing/braking gates still apply.
 FORWARD/REVERSE physical polarity is independently calibrated per motor. BRAKE connects both
 motor terminals through low sides; this is persistent dynamic braking, not active position
 control. Never use both high direction inputs or reverse propulsion as a braking shortcut.
+Exception (owner decision 2026-12-16, T032): a new duty in the SAME direction (FORWARD to
+FORWARD or REVERSE to REVERSE, other wheel unchanged or also same direction) is applied with
+EN kept high: write the new duty to the active input, 0 to the other, commit with the bounded
+forced update. Every other change keeps the inhibit -> safe commit -> enable order below.
 Inhibit -> force safe outputs -> observe committed timer state -> enable; fault inhibit always
 wins. Fatal disable uses direct enable reset first, guarded by enabled peripheral clock; no
 blocking, locks, tick or scheduler dependency. No firmware can promise GPIO shutdown after

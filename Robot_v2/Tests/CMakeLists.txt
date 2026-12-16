@@ -44,6 +44,12 @@ add_executable(hw_brake_tests test_hw_brake.c "${ROBOT_HARDWARE_TEST_ADAPTER}"
 target_include_directories(hw_brake_tests PRIVATE support ../Core/Inc)
 target_link_libraries(hw_brake_tests PRIVATE fake_robot_hw)
 
+# Driving outputs: percent -> direction and duty (T032).
+add_executable(hw_drive_tests test_hw_drive.c "${ROBOT_HARDWARE_TEST_ADAPTER}"
+    ../Core/Src/robot_hardware.c)
+target_include_directories(hw_drive_tests PRIVATE support ../Core/Inc)
+target_link_libraries(hw_drive_tests PRIVATE fake_robot_hw)
+
 add_executable(g0_probe_tests test_g0_probe.c target/robot_g0_pair_probe.c
     support/hardware_test_adapter.c ../Core/Src/robot_hardware.c)
 target_include_directories(g0_probe_tests PRIVATE support target ../Core/Inc)
@@ -96,7 +102,7 @@ foreach(target link_session_tests control_move_tests)
     target_link_libraries(${target} PRIVATE fake_robot_hw)
 endforeach()
 
-foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests g0_probe_tests
+foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests g0_probe_tests
                fault_injection_tests link_framing_tests link_buffer_tests
                link_session_tests control_move_tests)
     if(MSVC)
@@ -148,6 +154,16 @@ foreach(case pending_is_not_applied trace_oracle_boundaries brake_entry brake_ex
              shared_uif_budget fault_during_uif_wait stalled_uif_clock)
     add_test(NAME hw_${case} COMMAND hw_brake_tests ${case})
     set_tests_properties(hw_${case} PROPERTIES LABELS "hw_brake")
+endforeach()
+
+foreach(case signs_are_independent zero_wheel_is_off every_percent_maps_to_counts
+             full_scale_is_whole_period short_period_refused period_too_long_refused
+             same_direction_keeps_enable duty_change_commit_failure
+             duty_change_fatal_fault mixed_change_uses_safe_order
+             start_from_off_uses_safe_order one_wheel_turns_round
+             same_pair_no_pulse drive_to_off)
+    add_test(NAME drive_${case} COMMAND hw_drive_tests ${case})
+    set_tests_properties(drive_${case} PROPERTIES LABELS "hw_drive")
 endforeach()
 
 foreach(case boot_zero signed_wheels wrap16 wrap32 half_range position_limits

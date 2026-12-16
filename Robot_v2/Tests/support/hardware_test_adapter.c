@@ -36,7 +36,11 @@ bool robot_hw_port_stage_in_budget(uint32_t started, RobotHwStageObservation *ob
         active->timing_valid ? 1U : 0U}; /* Simulated 168MHz cycles for diagnostics. */
     return active->timing_valid && active->clock_us - started <= ROBOT_HW_MAX_PAIR_SKEW_US;
 }
-uint32_t robot_hw_port_period_counts(RobotWheel wheel) { (void)wheel; return 100U; }
+uint32_t robot_hw_port_period_counts(RobotWheel wheel)
+{
+    (void)wheel;
+    return active->period_counts;
+}
 
 void robot_hw_port_inhibit_all(void)
 {
@@ -147,6 +151,7 @@ void hardware_test_init(HardwareTestRig *rig)
     rig->timing_valid = true;
     rig->uif_poll_advance_us = 1U;
     rig->commit_delay_us[0] = rig->commit_delay_us[1] = 100U;
+    rig->period_counts = 100U;
     if (robot_hw_init() != ROBOT_HW_OK) abort();
     rig->initial_outputs = rig->hw;
     rig->trace_count = 0U;
