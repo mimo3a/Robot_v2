@@ -267,8 +267,8 @@ completion of the new feature acceptance tests. See review.md for documentary co
 Atomic paired-wheel acceptance means no partial acceptance of requested wheel values. It does
 not claim simultaneous physical edges from independent TIM1/TIM3. The maintainer approved physical signal skew <=1 ms; verify it by instrumented output traces before final target acceptance, not by register-write timestamps.
 
-The approved STOP/BRAKE/fault policy is unchanged under constitution v2.0.0. Link tickets remain
-100 ms, MOVE lease 500 ms, current command/telemetry cadence 10 Hz, operational feedback <=200 ms.
+The approved STOP/BRAKE/fault policy is unchanged under constitution v2.0.0. The one-time open ticket
+lives 100 ms (movement tickets were removed 2026-12-16, see contracts/motor-link.md), MOVE lease 500 ms, current command/telemetry cadence 10 Hz, operational feedback <=200 ms.
 D-WDG (<=200 ms total to all EN PD0-PD3 Low) and D-SKEW (<=1 ms physical output skew) are approved target requirements, awaiting implementation and measurement. Only proposed 20 Hz MOVE and limited open-loop G1 remain unapproved D-RATE/D-GATE alternatives.
 No claim is made that command expiry works when its control task does not execute. Implement and verify the approved independent recovery requirement FR-015; preserve the <=100 ms requirement after detected fatal fault separately.
 

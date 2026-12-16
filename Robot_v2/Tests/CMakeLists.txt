@@ -189,9 +189,9 @@ endforeach()
 
 foreach(case handshake rng_failure_keeps_link_closed open_needs_boot_and_peer
              open_ticket_used_once open_ticket_lifetime new_offer_replaces_old
-             new_session_ends_old old_boot_refused ticket_used_once ticket_lifetime
-             new_grant_replaces_old unseen_ticket_refused delayed_move_refused
-             stop_cancels_tickets sequence_goes_up refused_move_changes_nothing
+             new_session_ends_old old_boot_refused move_needs_open_session
+             repeated_move_refused delayed_move_refused
+             stop_refuses_older_move sequence_goes_up refused_move_changes_nothing
              only_accepted_move_extends_lease lease_end_closes_session
              stop_overflow_ends_drive new_session_stops_drive
              new_session_keeps_brake link_loss_needs_new_session
@@ -203,7 +203,7 @@ endforeach()
 foreach(case full_range_pairs both_zero_disables lease_starts_at_commit
              out_of_range_refused_whole hardware_failure_no_ack fatal_before_commit
              fatal_while_queued stop_brakes stop_needs_new_sequence
-             stop_wins_in_same_cycle stop_wins_over_guessed_ticket
+             stop_wins_in_same_cycle
              bad_stop_does_not_block_move
              stop_taken_when_queue_full only_fresh_move_leaves_brake)
     add_test(NAME move_${case} COMMAND control_move_tests ${case})

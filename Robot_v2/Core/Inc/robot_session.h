@@ -1,7 +1,7 @@
 #ifndef ROBOT_SESSION_H
 #define ROBOT_SESSION_H
 
-/* Bench link sessions, tickets and MOVE/STOP commands (T030).
+/* Bench link sessions and MOVE/STOP commands (T030).
  * Contract: specs/001-safe-motor-control/contracts/motor-link.md
  *
  * Who does what:
@@ -9,16 +9,19 @@
  *     the CRC (cyclic redundancy check). It puts each checked frame into the
  *     inbox below and never decides anything about sessions.
  *   - The control task calls robot_session_cycle() once per 10 ms cycle.
- *     Only this code checks boot ID, session, sequence numbers and tickets,
+ *     Only this code checks boot ID, session, open ticket and sequence numbers,
  *     and only it calls robot_control_stop() / robot_control_move().
  *
  * Words:
  *   boot ID      - random 32-digit number the MCU makes at every start (RNG).
  *   open ticket  - one-use number from OFFER, needed once for OPEN.
  *   session      - number from OPENED; every later frame must carry it.
- *   ticket       - one-use number from GRANT, needed for exactly one MOVE.
  *   sequence     - MOVE/STOP number from the peer; must go up in a session.
  *   lease        - an accepted MOVE keeps the motors running for 500 ms only.
+ *
+ * There are no movement tickets (owner decision 2026-12-16). An old MOVE is
+ * refused by other rules: it has a lower sequence number than a later STOP,
+ * it waited too long in the inbox, or its session is closed.
  *
  * This file holds only portable code: no HAL and no registers, so it is
  * tested on the PC (Tests/test_link_sessions.c, Tests/test_control_move.c).
@@ -30,8 +33,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* An open ticket or a movement ticket is valid for 100 ms after it was given. */
-#define ROBOT_SESSION_TICKET_LIFETIME_MS 100u
+/* An open ticket (from OFFER) is valid for 100 ms after it was given. */
+#define ROBOT_SESSION_OPEN_TICKET_LIFETIME_MS 100u
 
 /* A frame that waited longer than 100 ms before the control cycle saw it
  * is refused. */
@@ -39,7 +42,7 @@
 
 /* Places in the inbox. Both are powers of two, so "count % size" stays right
  * when the counters wrap from 4294967295 to 0.
- *   - Normal frames (HELLO, OPEN, TICKET, MOVE): 4, the most one cycle handles.
+ *   - Normal frames (HELLO, OPEN, MOVE): 4, the most one cycle handles.
  *   - STOP frames have their own 4 places, so a STOP is never lost behind
  *     waiting MOVE frames. */
 #define ROBOT_SESSION_NORMAL_SLOTS ROBOT_LINK_EVENTS_PER_CYCLE
@@ -99,7 +102,6 @@ void robot_session_report_link_loss(RobotSessionInbox *inbox);
 typedef enum {
     ROBOT_SESSION_REPLY_OFFER,   /* V1 OFFER <boot_id> <peer_id> <open_ticket> */
     ROBOT_SESSION_REPLY_OPENED,  /* V1 OPENED <boot_id> <peer_id> <session> */
-    ROBOT_SESSION_REPLY_GRANT,   /* V1 GRANT <boot_id> <session> <ticket> */
     ROBOT_SESSION_REPLY_ACK      /* V1 ACK <boot_id> <session> <seq> <state> */
 } RobotSessionReplyKind;
 
@@ -110,7 +112,7 @@ typedef struct {
     char peer_id[ROBOT_LINK_ID_CHARS + 1u];
     uint64_t session;
     uint64_t sequence;
-    uint64_t ticket;          /* open ticket in OFFER, movement ticket in GRANT */
+    uint64_t open_ticket;     /* in OFFER only */
     RobotControlState state;  /* control state after the command, in ACK */
 } RobotSessionReply;
 
@@ -125,9 +127,9 @@ typedef struct {
 
     /* Counters for new numbers. They only go up and never wrap:
      * when one reaches the largest uint64 value, no more numbers are given
-     * (sessions: no more OPEN; tickets: no more OFFER/GRANT) until restart. */
+     * (sessions: no more OPEN; open tickets: no more OFFER) until restart. */
     uint64_t next_session;
-    uint64_t next_ticket;
+    uint64_t next_open_ticket;
 
     /* The newest open ticket (from OFFER) and the peer it was given to. */
     bool offer_valid;
@@ -141,25 +143,20 @@ typedef struct {
     char peer_id[ROBOT_LINK_ID_CHARS + 1u];
     uint64_t last_sequence; /* 0 = no MOVE/STOP accepted yet in this session */
 
-    /* The newest movement ticket (from GRANT) of the current session. */
-    bool move_ticket_valid;
-    uint64_t move_ticket;
-    uint32_t move_ticket_given_ms;
-
     /* Inbox counters already handled. */
     uint32_t stop_overflow_seen;
     uint32_t link_loss_seen;
 } RobotSession;
 
-/* Start state: no session, no tickets.
+/* Start state: no session, no open ticket.
  * boot_id is the 32-digit boot ID from the RNG, or NULL when the RNG failed. */
 void robot_session_init(RobotSession *session, const char *boot_id);
 
 /* One 10 ms control cycle. In this order:
- *   1. Throw away open and movement tickets older than 100 ms.
+ *   1. Throw away an open ticket older than 100 ms.
  *   2. STOP frames that were waiting at the start of the cycle. A valid STOP
- *      brakes, cancels the movement ticket and makes every MOVE of this cycle
- *      invalid. A wrong STOP changes nothing.
+ *      brakes and makes every MOVE of this cycle invalid. Later MOVEs need a
+ *      higher sequence number than the STOP. A wrong STOP changes nothing.
  *   3. Link losses and STOP overflow: end the session, turn DRIVE off.
  *   4. robot_control_tick(): fatal fault check and the 500 ms lease. When the
  *      lease runs out, the session ends too.

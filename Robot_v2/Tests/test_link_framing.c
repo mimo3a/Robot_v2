@@ -9,7 +9,7 @@
  * CRC means cyclic redundancy check: a number computed from the body.
  * If one byte of the body changes, the CRC no longer matches.
  *
- * These tests check only the format. Sessions, tickets and sequence numbers
+ * These tests check only the format. Sessions, open tickets and sequence numbers
  * are checked by the control task and get their own tests (T031).
  * No hardware RNG (random number generator) is needed here.
  *
@@ -172,12 +172,12 @@ static int crc_check_value(void)
     CHECK(send_text(&parser, "V1 HELLO " PEER "*F4A8FE34\n", 5u, &frame) == 1u);
     CHECK(frame.command == LINK_TEST_HELLO);
 
-    CHECK(send_text(&parser, "V1 MOVE " BOOT " 7 3 42 -100 55*1866172F\r\n", 6u, &frame) == 1u);
+    CHECK(send_text(&parser, "V1 MOVE " BOOT " 7 3 -100 55*CB4C0D65\r\n", 6u, &frame) == 1u);
     CHECK(frame.command == LINK_TEST_MOVE);
     return 0;
 }
 
-/* Each of the five peer commands, with all its fields. */
+/* Each of the four peer commands, with all its fields. */
 static int valid_commands(void)
 {
     LinkTestFrame frame;
@@ -193,21 +193,14 @@ static int valid_commands(void)
     CHECK(frame.command == LINK_TEST_OPEN);
     CHECK(strcmp(frame.boot_id, BOOT) == 0);
     CHECK(strcmp(frame.peer_id, PEER) == 0);
-    CHECK(frame.ticket == 77u);
+    CHECK(frame.open_ticket == 77u);
 
-    /* TICKET <boot_id> <session> */
-    CHECK(expect_accepted("V1 TICKET " BOOT " 5", &frame) == 0);
-    CHECK(frame.command == LINK_TEST_TICKET);
-    CHECK(strcmp(frame.boot_id, BOOT) == 0);
-    CHECK(frame.session == 5u);
-
-    /* MOVE <boot_id> <session> <sequence> <ticket> <left> <right> */
-    CHECK(expect_accepted("V1 MOVE " BOOT " 5 9 12 -100 100", &frame) == 0);
+    /* MOVE <boot_id> <session> <sequence> <left> <right> */
+    CHECK(expect_accepted("V1 MOVE " BOOT " 5 9 -100 100", &frame) == 0);
     CHECK(frame.command == LINK_TEST_MOVE);
     CHECK(strcmp(frame.boot_id, BOOT) == 0);
     CHECK(frame.session == 5u);
     CHECK(frame.sequence == 9u);
-    CHECK(frame.ticket == 12u);
     CHECK(frame.left_percent == -100);
     CHECK(frame.right_percent == 100);
 
@@ -339,19 +332,19 @@ static int exact_spaces(void)
     CHECK(expect_rejected(" V1 HELLO " PEER) == 0);                   /* space at start */
     CHECK(expect_rejected("V1 HELLO " PEER " ") == 0);                /* space at end */
     CHECK(expect_rejected("V1\tHELLO " PEER) == 0);                   /* tab, not a space */
-    CHECK(expect_rejected("V1 TICKET " BOOT "  5") == 0);             /* two spaces */
-    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 12 -100  100") == 0); /* two spaces */
+    CHECK(expect_rejected("V1 STOP " BOOT "  5 1") == 0);              /* two spaces */
+    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 -100  100") == 0);    /* two spaces */
     return 0;
 }
 
-/* uint64 fields (session, sequence, ticket) hold 0 .. 18446744073709551615.
+/* uint64 fields (session, sequence, open ticket) hold 0 .. 18446744073709551615.
  * A larger value makes the whole frame invalid. It is never cut or wrapped. */
 static int uint64_bounds(void)
 {
     LinkTestFrame frame;
 
     /* The largest value is accepted in every uint64 field. */
-    CHECK(expect_accepted("V1 TICKET " BOOT " " MAX_U64, &frame) == 0);
+    CHECK(expect_accepted("V1 STOP " BOOT " " MAX_U64 " 1", &frame) == 0);
     CHECK(frame.session == UINT64_MAX);
 
     CHECK(expect_accepted("V1 STOP " BOOT " 0 " MAX_U64, &frame) == 0);
@@ -359,29 +352,29 @@ static int uint64_bounds(void)
     CHECK(frame.sequence == UINT64_MAX);
 
     CHECK(expect_accepted("V1 OPEN " BOOT " " PEER " " MAX_U64, &frame) == 0);
-    CHECK(frame.ticket == UINT64_MAX);
+    CHECK(frame.open_ticket == UINT64_MAX);
 
     /* One above the largest value, and longer numbers, are rejected. */
-    CHECK(expect_rejected("V1 TICKET " BOOT " " TOO_BIG_U64) == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " 99999999999999999999") == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " 100000000000000000000") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " " TOO_BIG_U64 " 1") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 99999999999999999999 1") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 100000000000000000000 1") == 0);
     CHECK(expect_rejected("V1 STOP " BOOT " 5 " TOO_BIG_U64) == 0);
-    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 " TOO_BIG_U64 " 0 0") == 0);
+    CHECK(expect_rejected("V1 MOVE " BOOT " 5 " TOO_BIG_U64 " 0 0") == 0);
     CHECK(expect_rejected("V1 OPEN " BOOT " " PEER " " TOO_BIG_U64) == 0);
 
     /* No leading zeros, so every number has one way to be written.
      * "0" itself is fine. (Decided in T029; the contract does not say.) */
-    CHECK(expect_rejected("V1 TICKET " BOOT " 07") == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " 00") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 07 1") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 00 1") == 0);
     CHECK(expect_rejected("V1 STOP " BOOT " 5 010") == 0);
-    CHECK(expect_accepted("V1 TICKET " BOOT " 0", &frame) == 0);
+    CHECK(expect_accepted("V1 STOP " BOOT " 0 1", &frame) == 0);
     CHECK(frame.session == 0u);
 
     /* Only digits: no sign, no letters, no hex prefix. */
-    CHECK(expect_rejected("V1 TICKET " BOOT " -1") == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " +1") == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " 1A") == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " 0x10") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " -1 1") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " +1 1") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 1A 1") == 0);
+    CHECK(expect_rejected("V1 STOP " BOOT " 0x10 1") == 0);
     return 0;
 }
 
@@ -405,23 +398,23 @@ static int percent_bounds(void)
 
     for (size_t i = 0u; i < good_count; ++i) {
         /* As the left wheel value. */
-        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 12 %s 0", good_text[i]);
+        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 %s 0", good_text[i]);
         CHECK(expect_accepted(body, &frame) == 0);
         CHECK(frame.left_percent == good_value[i]);
         CHECK(frame.right_percent == 0);
 
         /* As the right wheel value. */
-        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 12 0 %s", good_text[i]);
+        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 0 %s", good_text[i]);
         CHECK(expect_accepted(body, &frame) == 0);
         CHECK(frame.left_percent == 0);
         CHECK(frame.right_percent == good_value[i]);
     }
 
     for (size_t i = 0u; i < bad_count; ++i) {
-        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 12 %s 0", bad_text[i]);
+        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 %s 0", bad_text[i]);
         CHECK(expect_rejected(body) == 0);
 
-        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 12 0 %s", bad_text[i]);
+        snprintf(body, sizeof(body), "V1 MOVE " BOOT " 5 9 0 %s", bad_text[i]);
         CHECK(expect_rejected(body) == 0);
     }
     return 0;
@@ -446,8 +439,8 @@ static int id_format(void)
         snprintf(body, sizeof(body), "V1 HELLO %s", bad_id[i]);
         CHECK(expect_rejected(body) == 0);
 
-        /* Bad boot ID in TICKET. */
-        snprintf(body, sizeof(body), "V1 TICKET %s 5", bad_id[i]);
+        /* Bad boot ID in STOP. */
+        snprintf(body, sizeof(body), "V1 STOP %s 5 1", bad_id[i]);
         CHECK(expect_rejected(body) == 0);
 
         /* Bad peer ID in OPEN. */
@@ -471,15 +464,18 @@ static int fields_and_names(void)
     CHECK(expect_rejected("V1 ACK " BOOT " 5 9 DRIVE") == 0);
     CHECK(expect_rejected("V1 GRANT " BOOT " 5 12") == 0);
 
+    /* TICKET was removed on 2026-12-16 (no movement tickets any more).
+     * The old command and the old MOVE with a ticket field are refused. */
+    CHECK(expect_rejected("V1 TICKET " BOOT " 5") == 0);
+    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 12 -40 40") == 0);
+
     /* One field missing, or one field too many. */
     CHECK(expect_rejected("V1 HELLO") == 0);
     CHECK(expect_rejected("V1 HELLO " PEER " 1") == 0);
     CHECK(expect_rejected("V1 OPEN " BOOT " " PEER) == 0);
     CHECK(expect_rejected("V1 OPEN " BOOT " " PEER " 7 8") == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT) == 0);
-    CHECK(expect_rejected("V1 TICKET " BOOT " 5 6") == 0);
-    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 12 0") == 0);
-    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 12 0 0 0") == 0);
+    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 0") == 0);
+    CHECK(expect_rejected("V1 MOVE " BOOT " 5 9 0 0 0") == 0);
     CHECK(expect_rejected("V1 STOP " BOOT " 5") == 0);
     CHECK(expect_rejected("V1 STOP " BOOT " 5 10 11") == 0);
 
@@ -541,7 +537,7 @@ static int fragmentation(void)
 
     link_test_parser_init(&parser);
     set_marker(&frame);
-    make_line(move_line, sizeof(move_line), "V1 MOVE " BOOT " 5 9 12 -40 40", "\r\n");
+    make_line(move_line, sizeof(move_line), "V1 MOVE " BOOT " 5 9 -40 40", "\r\n");
     make_line(stop_line, sizeof(stop_line), "V1 STOP " BOOT " 5 10", "\n");
 
     /* Part 1: the MOVE frame byte by byte, 3 ms apart (well below the 50 ms limit). */

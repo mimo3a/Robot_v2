@@ -41,9 +41,6 @@ static void store_reply(SessionTestRig *rig, const RobotSessionReply *real)
     case ROBOT_SESSION_REPLY_OPENED:
         reply->kind = SESSION_REPLY_OPENED;
         break;
-    case ROBOT_SESSION_REPLY_GRANT:
-        reply->kind = SESSION_REPLY_GRANT;
-        break;
     case ROBOT_SESSION_REPLY_ACK:
     default:
         reply->kind = SESSION_REPLY_ACK;
@@ -53,7 +50,7 @@ static void store_reply(SessionTestRig *rig, const RobotSessionReply *real)
     memcpy(reply->peer_id, real->peer_id, sizeof(reply->peer_id));
     reply->session = real->session;
     reply->sequence = real->sequence;
-    reply->ticket = real->ticket;
+    reply->open_ticket = real->open_ticket;
     reply->state = real->state;
 }
 

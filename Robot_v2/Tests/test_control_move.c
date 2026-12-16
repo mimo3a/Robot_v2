@@ -115,14 +115,12 @@ static int both_zero_disables(void)
  * not when the frame arrived. */
 static int lease_starts_at_commit(void)
 {
-    uint64_t ticket = 0u;
 
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
     /* The frame arrives now, the control cycle sees it 60 ms later. */
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 1u, ticket, 50, 50)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 1u, 50, 50)));
     wait_ms(&bench, 60u);
     cycle(&bench);
     CHECK(got_ack(&bench, 1u));
@@ -149,7 +147,6 @@ static int lease_starts_at_commit(void)
  * The other wheel does not change either. */
 static int out_of_range_refused_whole(void)
 {
-    uint64_t ticket = 0u;
     uint32_t drives_before = 0u;
 
     bench_start(&bench);
@@ -159,12 +156,11 @@ static int out_of_range_refused_whole(void)
 
     /* Right wheel 101. The parser never makes such a frame, but control
      * must check the range itself too. */
-    CHECK(get_ticket(&bench, &ticket));
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, 50, 101));
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, 50, 101));
     CHECK(!got_ack(&bench, 2u));
 
     /* Left wheel -101. */
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, -101, 0));
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, -101, 0));
     CHECK(!got_ack(&bench, 2u));
 
     /* Still the old pair on both wheels, nothing new driven. */
@@ -172,8 +168,8 @@ static int out_of_range_refused_whole(void)
     CHECK(check_wheel(ROBOT_WHEEL_RIGHT, 40) == 0);
     CHECK(drive_count(&bench) == drives_before);
 
-    /* The ticket and sequence 2 are not used up: a valid MOVE works. */
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, 10, -10));
+    /* Sequence 2 is not used up: a valid MOVE with it works. */
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, 10, -10));
     CHECK(got_ack(&bench, 2u));
     CHECK(check_wheel(ROBOT_WHEEL_LEFT, 10) == 0);
     CHECK(check_wheel(ROBOT_WHEEL_RIGHT, -10) == 0);
@@ -183,14 +179,12 @@ static int out_of_range_refused_whole(void)
 /* The hardware write fails: no ACK, motors off, fault state. */
 static int hardware_failure_no_ack(void)
 {
-    uint64_t ticket = 0u;
 
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
     bench.rig.control.hardware.fail_commit = true;
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, ticket, 50, 50));
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, 50, 50));
 
     CHECK(!got_ack(&bench, 1u));
     CHECK(control_state(&bench) == ROBOT_CONTROL_FAULT_DISABLED);
@@ -198,19 +192,17 @@ static int hardware_failure_no_ack(void)
     return 0;
 }
 
-/* A fatal fault after the GRANT but before the MOVE: no motion, no ACK. */
+/* A fatal fault after the session opened but before the MOVE: no motion, no ACK. */
 static int fatal_before_commit(void)
 {
-    uint64_t ticket = 0u;
     uint32_t drives_before = 0u;
 
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
     drives_before = drive_count(&bench);
 
     session_test_inject_fatal(&bench.rig);
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, ticket, 50, 50));
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, 50, 50));
 
     CHECK(!got_ack(&bench, 1u));
     CHECK(control_state(&bench) == ROBOT_CONTROL_FAULT_DISABLED);
@@ -222,13 +214,11 @@ static int fatal_before_commit(void)
 /* A fatal fault while the MOVE waits in the queue: same result. */
 static int fatal_while_queued(void)
 {
-    uint64_t ticket = 0u;
 
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 1u, ticket, 50, 50)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 1u, 50, 50)));
     session_test_inject_fatal(&bench.rig);
     cycle(&bench);
 
@@ -281,11 +271,9 @@ static int stop_needs_new_sequence(void)
 }
 
 /* MOVE and STOP in the same control cycle: STOP wins, whatever the order
- * and even if the MOVE has the higher number. The MOVE is refused and its
- * ticket is no longer valid. */
+ * and even if the MOVE has the higher number. The MOVE is refused. */
 static int stop_wins_in_same_cycle(void)
 {
-    uint64_t ticket = 0u;
     uint32_t drives_before = 0u;
 
     bench_start(&bench);
@@ -294,8 +282,7 @@ static int stop_wins_in_same_cycle(void)
     drives_before = drive_count(&bench);
 
     /* MOVE first, then STOP, one cycle. */
-    CHECK(get_ticket(&bench, &ticket));
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 3u, ticket, 80, 80)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 3u, 80, 80)));
     CHECK(send(&bench, stop_frame(BOOT, bench.session, 2u)));
     cycle(&bench);
 
@@ -304,46 +291,12 @@ static int stop_wins_in_same_cycle(void)
     CHECK(both_wheels_braking(&bench));
     CHECK(drive_count(&bench) == drives_before);
 
-    /* The ticket from before the STOP does not work any more. */
-    clear_replies(&bench);
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 4u, ticket, 80, 80));
-    CHECK(!got_ack(&bench, 4u));
-    CHECK(both_wheels_braking(&bench));
-
     /* STOP first, then MOVE, one cycle: the MOVE is refused too. */
-    CHECK(get_ticket(&bench, &ticket));
     CHECK(send(&bench, stop_frame(BOOT, bench.session, 5u)));
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 6u, ticket, 80, 80)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 6u, 80, 80)));
     cycle(&bench);
     CHECK(got_ack(&bench, 5u));
     CHECK(!got_ack(&bench, 6u));
-    CHECK(both_wheels_braking(&bench));
-    return 0;
-}
-
-/* STOP, TICKET and MOVE in one cycle. Ticket numbers go up by one, so the
- * peer could guess the ticket that this TICKET will get. The MOVE must still
- * be refused: after a valid STOP no MOVE of the same cycle counts. */
-static int stop_wins_over_guessed_ticket(void)
-{
-    uint64_t ticket = 0u;
-    uint64_t guessed = 0u;
-
-    bench_start(&bench);
-    CHECK(open_session(&bench));
-    CHECK(move_acked(&bench, 1u, 30, 30));
-
-    /* The last granted ticket tells the peer the next number. */
-    CHECK(get_ticket(&bench, &ticket));
-    guessed = ticket + 1u;
-
-    CHECK(send(&bench, stop_frame(BOOT, bench.session, 2u)));
-    CHECK(send(&bench, ticket_frame(BOOT, bench.session)));
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 3u, guessed, 80, 80)));
-    cycle(&bench);
-
-    CHECK(got_ack(&bench, 2u));
-    CHECK(!got_ack(&bench, 3u));
     CHECK(both_wheels_braking(&bench));
     return 0;
 }
@@ -352,7 +305,6 @@ static int stop_wins_over_guessed_ticket(void)
  * must not block a correct MOVE. */
 static int bad_stop_does_not_block_move(void)
 {
-    uint64_t ticket = 0u;
     uint64_t old_session = 0u;
 
     bench_start(&bench);
@@ -360,12 +312,12 @@ static int bad_stop_does_not_block_move(void)
     old_session = bench.session;
     CHECK(open_session(&bench));
     CHECK(move_acked(&bench, 1u, 20, 20));
+    clear_replies(&bench);
 
-    CHECK(get_ticket(&bench, &ticket));
     CHECK(send(&bench, stop_frame(BOOT, old_session, 2u)));
     CHECK(send(&bench, stop_frame(OLD_BOOT, bench.session, 2u)));
     CHECK(send(&bench, stop_frame(BOOT, bench.session, 1u)));
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 2u, ticket, 70, -70)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 2u, 70, -70)));
     cycle(&bench);
 
     CHECK(got_ack(&bench, 2u));
@@ -389,7 +341,7 @@ static int stop_taken_when_queue_full(void)
     /* Fill the queue with MOVE frames until one is not taken.
      * The queue is small and bounded, so this must happen soon. */
     for (int i = 0; i < 20; ++i) {
-        if (!send(&bench, move_frame(BOOT, bench.session, 100u + (uint64_t)i, 0u, 90, 90))) {
+        if (!send(&bench, move_frame(BOOT, bench.session, 100u + (uint64_t)i, 90, 90))) {
             refused = true;
             break;
         }
@@ -404,10 +356,9 @@ static int stop_taken_when_queue_full(void)
 }
 
 /* BRAKE stays until a fresh accepted MOVE. Time, lease end, link loss,
- * tickets, a new session, a repeated STOP and refused MOVEs keep it. */
+ * a new session, a repeated STOP and refused MOVEs keep it. */
 static int only_fresh_move_leaves_brake(void)
 {
-    uint64_t ticket = 0u;
 
     bench_start(&bench);
     CHECK(open_session(&bench));
@@ -427,20 +378,19 @@ static int only_fresh_move_leaves_brake(void)
     cycle(&bench);
     CHECK(both_wheels_braking(&bench));
 
-    /* A new session, a ticket, another STOP. */
+    /* A new session, another STOP. */
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
-    send_and_cycle(&bench, stop_frame(BOOT, bench.session, 1u));
+    send_and_cycle(&bench, stop_frame(BOOT, bench.session, 5u));
     CHECK(both_wheels_braking(&bench));
 
-    /* A refused MOVE (ticket granted before that STOP). */
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, 40, 40));
-    CHECK(!got_ack(&bench, 2u));
+    /* A refused MOVE: its number is lower than the STOP (it was sent before it). */
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 4u, 40, 40));
+    CHECK(!got_ack(&bench, 4u));
     CHECK(both_wheels_braking(&bench));
     CHECK(control_state(&bench) == ROBOT_CONTROL_BRAKE);
 
     /* A fresh accepted MOVE leaves BRAKE. */
-    CHECK(move_acked(&bench, 3u, 40, 40));
+    CHECK(move_acked(&bench, 6u, 40, 40));
     CHECK(control_state(&bench) == ROBOT_CONTROL_DRIVE);
     CHECK(check_wheel(ROBOT_WHEEL_LEFT, 40) == 0);
     CHECK(check_wheel(ROBOT_WHEEL_RIGHT, 40) == 0);
@@ -468,7 +418,6 @@ static const TestCase test_cases[] = {
     {"stop_brakes", stop_brakes},
     {"stop_needs_new_sequence", stop_needs_new_sequence},
     {"stop_wins_in_same_cycle", stop_wins_in_same_cycle},
-    {"stop_wins_over_guessed_ticket", stop_wins_over_guessed_ticket},
     {"bad_stop_does_not_block_move", bad_stop_does_not_block_move},
     {"stop_taken_when_queue_full", stop_taken_when_queue_full},
     {"only_fresh_move_leaves_brake", only_fresh_move_leaves_brake},

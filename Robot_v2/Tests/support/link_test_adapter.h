@@ -12,7 +12,7 @@
  *
  * The parser reads one byte at a time from the UART (universal asynchronous
  * receiver-transmitter). It only checks the frame format and the CRC (cyclic
- * redundancy check). It does not check sessions, tickets or sequence numbers:
+ * redundancy check). It does not check sessions, open tickets or sequence numbers:
  * the control task does that later (T030).
  */
 
@@ -24,7 +24,6 @@
 typedef enum {
     LINK_TEST_HELLO,
     LINK_TEST_OPEN,
-    LINK_TEST_TICKET,
     LINK_TEST_MOVE,
     LINK_TEST_STOP
 } LinkTestCommand;
@@ -38,7 +37,7 @@ typedef struct {
     char peer_id[LINK_TEST_ID_CHARS + 1u];
     uint64_t session;
     uint64_t sequence;
-    uint64_t ticket;
+    uint64_t open_ticket; /* OPEN only */
     int16_t left_percent;
     int16_t right_percent;
 } LinkTestFrame;

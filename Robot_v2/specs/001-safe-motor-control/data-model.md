@@ -13,10 +13,10 @@ States: INIT_DISABLED, READY_DISABLED, DRIVE, BRAKE, LINK_DISABLED, FAULT_DISABL
 |-------|---------------------|
 | Successful startup | INIT_DISABLED -> READY_DISABLED; no automatic drive/brake |
 | Valid fresh MOVE after readiness in active session | READY_DISABLED/LINK_DISABLED/BRAKE/DRIVE -> DRIVE or READY_DISABLED for both zero; apply each zero wheel as disabled |
-| Valid STOP in an active session after readiness | READY_DISABLED/DRIVE/BRAKE/LINK_DISABLED -> BRAKE, including before the first MOVE; both demands zero, invalidate tickets and queued moves; remain BRAKE without timeout |
+| Valid STOP in an active session after readiness | READY_DISABLED/DRIVE/BRAKE/LINK_DISABLED -> BRAKE, including before the first MOVE; both demands zero, refuse queued moves of the same batch and every MOVE with a lower sequence; remain BRAKE without timeout |
 | 500 ms movement lease expiry | DRIVE -> LINK_DISABLED; inhibit both by 600 ms since last accepted MOVE; invalidate session |
 | Explicit link loss / RX overflow | DRIVE -> LINK_DISABLED within 100 ms; BRAKE remains BRAKE but invalidates session |
-| Peer reconnect (accepted OPEN) | New session; DRIVE becomes LINK_DISABLED, BRAKE remains BRAKE, other disabled states remain disabled; a fresh ticket and MOVE are required for propulsion |
+| Peer reconnect (accepted OPEN) | New session; DRIVE becomes LINK_DISABLED, BRAKE remains BRAKE, other disabled states remain disabled; a fresh MOVE in the new session is required for propulsion |
 | Fatal failure | Any state -> FAULT_DISABLED within 100 ms of detection; motor enables low |
 | MCU restart | INIT_DISABLED; new boot nonce, positions reset, no automatic resumption |
 
@@ -33,8 +33,8 @@ are not accepted commands. Session management does not itself enable outputs. ST
 - peer_open_id: peer-generated 128-bit value echoed in ACK; not authentication.
 - active: boolean; invalidated on drive expiry, overflow/disconnect, or replacement OPEN.
 - last_sequence: uint64; accepted commands strictly increase; wrap requires new session.
-- ticket: uint64 MCU monotonic counter, issued_tick_ms uint32, generation uint64, consumed bool.
-- open challenge: one pending MCU ticket, valid <=100 ms, consumed by matching OPEN.
+- open ticket: uint64 MCU monotonic counter, issued_tick_ms uint32; one pending open ticket, valid <=100 ms, consumed by matching OPEN.
+- Owner decision 2026-12-16: movement tickets (TICKET/GRANT) are removed; see contracts/motor-link.md, section "no movement tickets".
 
 An OPEN challenge is required even when replacing a session; receipt of bare HELLO has no
 motor effects. Valid replacement OPEN disables DRIVE but preserves BRAKE. On MCU boot a new
@@ -44,15 +44,15 @@ nonce invalidates old sessions. Freshness counters must never wrap silently.
 
 - kind: MOVE or STOP.
 - boot_nonce, session_id, sequence: as contract.
-- MOVE only: one-use ticket; left_percent/right_percent int16, range -100..100.
+- MOVE only: left_percent/right_percent int16, range -100..100 (no ticket since 2026-12-16).
 - received_tick_ms: local time when the last frame byte arrived; semantic validation never treats an old queued event as newly received.
 - accepted_tick_ms: control-task time of final semantic acceptance and atomic commit, not UART first-byte time.
 - lease: 500 ms from acceptance of valid nonzero MOVE; invalid traffic never refreshes it.
 
 Both-zero MOVE explicitly disables both, unlike STOP which brakes. Mixed MOVE drives one wheel
-and disables the zero wheel. Communication owns only framing/CRC and captures immutable timestamped events. Only the control task validates boot/session/sequence, ranges and ticket age against its own live state. It rejects a complete frame queued for >100 ms, or one with an expired ticket, before any semantic state change. It checks the fault latch, consumes the ticket, advances sequence, stores both demands and accepted_tick_ms in one bounded commit; only then is ACK queued. Before staged hardware application recheck the accepted command deadline/fatal latch; never re-consume a ticket. A rejected event changes no session/sequence/lease state. STOP clears earlier
-queued moves and all tickets. A MOVE request concurrent in the same processing batch with STOP
-is rejected; a new ticket must be requested after STOP processing.
+and disables the zero wheel. Communication owns only framing/CRC and captures immutable timestamped events. Only the control task validates boot/session/sequence and ranges against its own live state. It rejects a complete frame queued for >100 ms before any semantic state change. It checks the fault latch, advances sequence, stores both demands and accepted_tick_ms in one bounded commit; only then is ACK queued. Before staged hardware application recheck the accepted command deadline/fatal latch. A rejected event changes no session/sequence/lease state. STOP refuses earlier
+queued moves (lower sequence). A MOVE request concurrent in the same processing batch with STOP
+is rejected; the peer sends a new MOVE with a higher sequence after the STOP ACK.
 
 ### Per-wheel ActuatorState
 
@@ -93,7 +93,7 @@ an unchanged counter; no universal disconnect detector is claimed.
   synchronization. Communication cannot block control while formatting/transmitting.
 - Publish every 100 ms while control/communication/link are operational; bounded TX queue prioritizes current STATE over replaceable diagnostics.
 
-Session management events (HELLO, OPEN, TICKET), decoded commands and link-error events are processed by the same control owner. The communication task never reads live session state to approve or consume a command; it formats immutable responses returned by control. A reserved bounded STOP event slot/latch is handled ahead of the movement queue. Within a processing batch, validate STOP against the last committed sequence before considering queued MOVEs; an invalid STOP cannot suppress an otherwise valid MOVE. Valid STOP invalidates movement candidates/tickets before ACK. Define batch as the events selected at the start of one control cycle (at most four normal records plus the reserved STOP slot); events arriving after that boundary wait for the next cycle. No task holds a protocol lock while doing UART I/O.
+Session management events (HELLO, OPEN), decoded commands and link-error events are processed by the same control owner. The communication task never reads live session state to approve or consume a command; it formats immutable responses returned by control. A reserved bounded STOP event slot/latch is handled ahead of the movement queue. Within a processing batch, validate STOP against the last committed sequence before considering queued MOVEs; an invalid STOP cannot suppress an otherwise valid MOVE. Valid STOP invalidates movement candidates before ACK. Define batch as the events selected at the start of one control cycle (at most four normal records plus the reserved STOP slot); events arriving after that boundary wait for the next cycle. No task holds a protocol lock while doing UART I/O.
 
 
 ## Repository-review boundaries
@@ -105,7 +105,7 @@ shortcut exposes unrestricted propulsion while software protections are incomple
 
 Atomic paired acceptance is a software property. Physical TIM1/TIM3 commit skew is measured
 and its approved bound is <=1 ms on physical output signals, not mechanical response. D-WDG is approved: all EN PD0-PD3 Low <=200 ms from the last healthy completed control cycle, including DISABLED. IWDG/reset and actual EN delay are included; candidate32/79 is not finalized. Watchdog reset transitions to INIT_DISABLED,
-including from BRAKE. Current ticket100 ms, command lease500 ms and10 Hz cadences are unchanged.
+including from BRAKE. Current open ticket 100 ms, command lease 500 ms and10 Hz cadences are unchanged.
 G1 is only a proposed limited electrical trial; G2 still requires verified left/right capture
 for system acceptance. See plan.md/review.md for the decision register.
 
@@ -136,4 +136,4 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 Приёмка: control-task freeze, IRQ-off, missing refresh, штатный DISABLED, reset/boot,
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
 Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
-10 Hz MOVE/telemetry, ticket100 ms, lease500 ms и полный G2 сохраняются.
+10 Hz MOVE/telemetry, open ticket 100 ms, lease 500 ms и полный G2 сохраняются.

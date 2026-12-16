@@ -66,7 +66,7 @@ snapshot is insufficient. Motor stall/cable fault inference from speed is a sepa
 CRC-protected bounded ASCII lines keep test tooling simple. Use a 128-bit hardware-RNG boot
 nonce, explicit open/ack session, monotonic sequence, and MCU-issued one-use challenge tokens
 valid for 100 ms on the MCU clock. This rejects previously unseen delayed moves without clock
-synchronization. STOP invalidates prior movement tickets and pending movement records.
+synchronization. STOP invalidates pending movement records; MOVEs with a lower sequence are refused.
 **Rationale**: A sequence alone rejects duplicates but not a delayed previously unseen command.
 Boot/session IDs prevent replay across restarts. Enable RNG in CubeMX; failed RNG initialization,
 health checks or nonce generation leaves the system disabled. Nonces are freshness mechanisms,
@@ -100,10 +100,10 @@ No hardware tests, firmware builds or source modifications were performed during
 
 ## 7. Review corrections: bandwidth and atomic acceptance
 
-**Decision**: Publish complete telemetry at 10 Hz and renew MOVE/tickets at 10 Hz. Reserve <=480 wire bytes per snapshot and <=210 per ACK/GRANT pair including optional CR: normal <=6900 bytes/s plus <=1000 bytes/s bounded auxiliary traffic, total <=7900 against design budget 8000 and 11520-byte/s physical capacity. Confirm exact encoded maxima and burst deadlines during implementation.
+**Decision**: Publish complete telemetry at 10 Hz and renew MOVE at 10 Hz (Owner decision 2026-12-16: movement tickets (TICKET/GRANT) are removed; see contracts/motor-link.md, section "no movement tickets".). Reserve <=480 wire bytes per snapshot and <=210 per ACK/GRANT pair including optional CR: normal <=6900 bytes/s plus <=1000 bytes/s bounded auxiliary traffic, total <=7900 against design budget 8000 and 11520-byte/s physical capacity. Confirm exact encoded maxima and burst deadlines during implementation.
 **Rationale**: Earlier 20 Hz telemetry plus 20 Hz ACK/GRANT traffic could exceed the selected UART capacity. The 100 ms publication period retains the <=200 ms operational feedback requirement.
 **Alternatives considered**: Higher baud or binary compression are unnecessary for the current scope if bounded output scheduling meets measured deadlines.
-**Decision**: Control alone owns all semantic protocol state. Parser events carry full-frame receipt time; control rejects queue age >100 ms and expired tickets, atomically accepts paired demand/sequence/ticket/lease, then queues ACK. CRC-valid but semantically invalid events do not mutate accepted state.
+**Decision**: Control alone owns all semantic protocol state. Parser events carry full-frame receipt time; control rejects queue age >100 ms, atomically accepts paired demand/sequence/lease, then queues ACK. CRC-valid but semantically invalid events do not mutate accepted state.
 **Rationale**: This removes parser/control races and defines command acceptance as one event rather than separate validation and lease updates.
 
 
@@ -124,9 +124,9 @@ value to manually verifying the second encoder and delays the nearest independen
 **Approved D-WDG**: all four EN PD0-PD3 Low <=200 ms from last healthy completed control cycle (including normal DISABLED), including IWDG expiry/reset-to-output delay. Refresh only at the end of the same proven healthy cycle. IWDG32/79 is only a candidate; prove actual LSI bounds, startup/refresh minimum and maximum shutdown. Emergency inhibit never waits for timer sync.
 
 **Pending D-RATE alternative**: At 20 Hz MOVE and 10 Hz telemetry, conservative traffic is
-4800+4200+1000=10000 B/s, exceeding the existing 8000 B/s budget. Ticket age begins at fresh
-issuance, so renewal every100 ms is not automatically a100 ms ticket round-trip. Retain current
-10 Hz/100 ms ticket/500 ms lease and measure the full exchange before proposing a change.
+4800+4200+1000=10000 B/s, exceeding the existing 8000 B/s budget. Retain current 10 Hz MOVE and
+500 ms lease and measure the full exchange before proposing a change. (The ticket-age concern
+was removed with movement tickets on 2026-12-16; this estimate still counts GRANT bytes.)
 
 **Approved D-SKEW / pending D-GATE**: physical output skew <=1 ms is approved and must be measured, not inferred from register writes. It does not guarantee mechanical simultaneity. Keep complete
 G2 acceptance for the full two-encoder system; a separate limited open-loop G1 needs explicit
@@ -161,7 +161,7 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 Приёмка: control-task freeze, IRQ-off, missing refresh, штатный DISABLED, reset/boot,
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
 Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
-10 Hz MOVE/telemetry, ticket100 ms, lease500 ms и полный G2 сохраняются.
+10 Hz MOVE/telemetry, open ticket 100 ms, lease 500 ms и полный G2 сохраняются.
 
 ## E-UIF-20261102: authorized bounded peripheral polling
 

@@ -132,7 +132,9 @@
 ## Фаза 5 — Неблокирующий интерфейс и парные команды (US2, P2)
 
 Цель: готовый стендовый протокол после ранних hardware checks. Сохраняются действующие
-10 Hz, ticket 100 ms и lease 500 ms, пока D-RATE не согласован. Production dispatch открывается
+10 Hz и lease 500 ms, пока D-RATE не согласован. Билеты для движения (TICKET/GRANT) убраны
+решением владельца 2026-12-16 (contracts/motor-link.md); T030/T031 ниже описаны как были выполнены,
+код и тесты после этого изменены. Production dispatch открывается
 только после защиты и готового полного software path; это не разрешение силового запуска.
 
 - [X] T026 [US2] Оценить D-RATE в Robot_v2/specs/001-safe-motor-control/review.md: 10/20 Hz MOVE с 10 Hz telemetry, 115200 8N1, wire maxima и burst round-trip; показать 6900+1000=7900 B/s против 4800+4200+1000=10000 B/s, а также независимость ticket age от интервала предыдущего MOVE. Не менять частоту/lifetime/budget без согласованного обновления spec/plan/contracts/tasks.
@@ -143,16 +145,16 @@
 - [X] T031 [P] [US2] Добавить Robot_v2/Tests/test_link_sessions.c и Robot_v2/Tests/test_control_move.c: old boot/session, consumed/expired/unseen-delayed tickets, STOP/MOVE batch, parser/control interleavings и fault-before-commit, -100/0/+100 и invalid pair, оба zero DISABLED, выход из BRAKE только fresh MOVE, отсутствие premature ACK/частичного acceptance; invalid STOP не должен подавлять корректный MOVE.
 - [X] T032 [US2] Завершить направление/duty адаптер в Robot_v2/Core/Src/robot_hardware.c и Robot_v2/Tests/test_hw_drive.c: independent signs, zero inactive direction, ARR+1 для true100% где представимо, nonblocking committed-output transition и no overlap; software pair acceptance не означает physical simultaneous update, skew проверять по D-SKEW.
 - [ ] T033 [US2] Интегрировать MOVE dispatch в Robot_v2/Core/Src/main.c только после полного T029–T032 и software checkpoint T025; response/начало brake <=100 ms, lease500/disable600, normal LEFT_MOTOR_TEST=0, без raw blocking printf на link; отсутствие силового допуска не обходить тестовой production-командой.
-- [ ] T034 [US2] Реализовать Robot_v2/Tools/motor_bench.py и Robot_v2/Tools/requirements.txt: passive status без захвата сеанса, OPEN/ticket/ACK, move с явной duration и обновлением10 Hz, STOP/observe и bounded errors; новый билет запрашивать непосредственно перед MOVE, не увеличивать100 ms; self-test/fault hooks только в безопасной test-конфигурации.
-- [ ] T035 [US2] Выполнить host framing/session/move suites и доступные G0 UART/output probes; записать отсутствие automatic restart, реальные ticket round-trip/queue bounds и ограничения доступа в Robot_v2/specs/001-safe-motor-control/validation.md; документация о наличии протокола не заменяет эти тесты.
+- [ ] T034 [US2] Реализовать Robot_v2/Tools/motor_bench.py и Robot_v2/Tools/requirements.txt: passive status без захвата сеанса, OPEN/ACK, move с явной duration и обновлением 10 Hz, STOP/observe и bounded errors; отправлять только самую новую команду, не копить очередь MOVE; self-test/fault hooks только в безопасной test-конфигурации.
+- [ ] T035 [US2] Выполнить host framing/session/move suites и доступные G0 UART/output probes; записать отсутствие automatic restart, реальные MOVE->ACK round-trip/queue bounds и ограничения доступа в Robot_v2/specs/001-safe-motor-control/validation.md; документация о наличии протокола не заменяет эти тесты.
 
 ## Фаза 6 — Телеметрия и достоверность (US4, P2, завершение)
 
 Цель: объединить уже независимо проверяемые encoder в согласованную bounded обратную связь.
 
-- [ ] T036 [P] [US4] Добавить Robot_v2/Tests/test_telemetry.c: coherent int64 snapshots, independent wheels/signs, uint32 snapID+boot grouping, <=256 B/line, <=480 B/snapshot и <=210 B ACK/GRANT including optional CR, stale >100 ms sample и missing complete set >200 ms; различать электрический BRAKE и физическую неподвижность.
+- [ ] T036 [P] [US4] Добавить Robot_v2/Tests/test_telemetry.c: coherent int64 snapshots, independent wheels/signs, uint32 snapID+boot grouping, <=256 B/line, <=480 B/snapshot и <=210 B ACK including optional CR, stale >100 ms sample и missing complete set >200 ms; различать электрический BRAKE и физическую неподвижность.
 - [ ] T037 [US4] Реализовать immutable snapshot API в Robot_v2/Core/Src/robot_control.c и Robot_v2/Core/Inc/robot_control.h: оба actuator/encoder records, state/reason/session/seq/command age, RX/TX errors, bounded synchronization без torn64 и без UART-formatting внутри critical section; позицииboot0 и invalid continuity сохраняются отдельно.
-- [ ] T038 [US4] Реализовать STATE/ENC-L/ENC-R каждые100 ms в Robot_v2/Core/Src/robot_link.c: в текущем v1 normal<=6900 B/s, aux<=1000, total<=7900<8000<11520; приоритет complete snapshot/ACK/ticket, bounded auxiliary bursts; fatal halt не обещает UART, <=200 ms действует при работающих control/communication/link.
+- [ ] T038 [US4] Реализовать STATE/ENC-L/ENC-R каждые100 ms в Robot_v2/Core/Src/robot_link.c: в текущем v1 normal<=6900 B/s, aux<=1000, total<=7900<8000<11520; приоритет complete snapshot/ACK, bounded auxiliary bursts; fatal halt не обещает UART, <=200 ms действует при работающих control/communication/link.
 - [ ] T039 [US4] Завершить passive status и отображение units/quality в Robot_v2/Tools/motor_bench.py, не заменяя активный session для наблюдения; не соединять разные snapID и не превращать missing/invalid encoder в нулевое движение; показывать измеренный правый масштаб и неизвестный левый отдельно.
 - [ ] T040 [US4] Запустить host telemetry suite и доступные G0 проверки ручного вращения/полного status; записать соответствие обоих колёс, задержек и недоступных случаев в Robot_v2/specs/001-safe-motor-control/validation.md; ранее сообщённые ~1320 не заменяют независимую левую проверку.
 
@@ -188,7 +190,7 @@ T043 — non-powered baseline; T046 — powered повторение после 
 | Ранний US4 | Подготовленный TIM2 и два независимых raw/delta/position через debugger; ручное вращение без силового питания и без link/RNG |
 | US1 | Сохранённый disabled boot, STOP/BRAKE и committed PWM traces на fake/G0 |
 | US3 | Fatal/expiry отключение на fake/G0; watchdog/hang <=200 ms до PD0–PD3 Low, измерения после реализации |
-| US2 | Парные signed команды, framing/session/ticket/priority и output traces без силового питания |
+| US2 | Парные signed команды, framing/session/sequence/priority и output traces без силового питания |
 | Полный US4 | Coherent telemetry, validity/age обоих колёс, не выводящая standstill из duty/нулевых импульсов |
 
 Ближайший практический MVP: T000–T010 с реально доступным оборудованием для T010;

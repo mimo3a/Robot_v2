@@ -171,8 +171,8 @@ typedef struct {
     size_t length;
 } Field;
 
-/* The most fields any peer frame has (MOVE has 8). */
-#define MAX_FIELDS 8u
+/* The most fields any peer frame has (MOVE has 7). */
+#define MAX_FIELDS 7u
 
 /* CRC text after '*': exactly 8 hex digits. */
 #define CRC_DIGITS 8u
@@ -347,23 +347,16 @@ static bool read_command(const Field fields[MAX_FIELDS], size_t count, RobotLink
         frame->command = ROBOT_LINK_OPEN;
         return read_id(fields[2], frame->boot_id)
             && read_id(fields[3], frame->peer_id)
-            && read_uint64(fields[4], &frame->ticket);
+            && read_uint64(fields[4], &frame->open_ticket);
     }
 
-    if (field_is(name, "TICKET") && count == 4u) {
-        frame->command = ROBOT_LINK_TICKET;
-        return read_id(fields[2], frame->boot_id)
-            && read_uint64(fields[3], &frame->session);
-    }
-
-    if (field_is(name, "MOVE") && count == 8u) {
+    if (field_is(name, "MOVE") && count == 7u) {
         frame->command = ROBOT_LINK_MOVE;
         return read_id(fields[2], frame->boot_id)
             && read_uint64(fields[3], &frame->session)
             && read_uint64(fields[4], &frame->sequence)
-            && read_uint64(fields[5], &frame->ticket)
-            && read_percent(fields[6], &frame->left_percent)
-            && read_percent(fields[7], &frame->right_percent);
+            && read_percent(fields[5], &frame->left_percent)
+            && read_percent(fields[6], &frame->right_percent);
     }
 
     if (field_is(name, "STOP") && count == 5u) {
@@ -373,7 +366,7 @@ static bool read_command(const Field fields[MAX_FIELDS], size_t count, RobotLink
             && read_uint64(fields[4], &frame->sequence);
     }
 
-    /* Unknown name, a frame only the MCU sends (ACK, GRANT, ...),
+    /* Unknown name (also the removed TICKET), a frame only the MCU sends (ACK, ...),
      * or the wrong number of fields. */
     return false;
 }

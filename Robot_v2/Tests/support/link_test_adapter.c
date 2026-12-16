@@ -41,7 +41,7 @@ static void to_real(const LinkTestFrame *test, RobotLinkFrame *real)
     memcpy(real->peer_id, test->peer_id, sizeof(real->peer_id));
     real->session = test->session;
     real->sequence = test->sequence;
-    real->ticket = test->ticket;
+    real->open_ticket = test->open_ticket;
     real->left_percent = test->left_percent;
     real->right_percent = test->right_percent;
 }
@@ -55,7 +55,7 @@ static void to_test(const RobotLinkFrame *real, LinkTestFrame *test)
     memcpy(test->peer_id, real->peer_id, sizeof(test->peer_id));
     test->session = real->session;
     test->sequence = real->sequence;
-    test->ticket = real->ticket;
+    test->open_ticket = real->open_ticket;
     test->left_percent = real->left_percent;
     test->right_percent = real->right_percent;
 }

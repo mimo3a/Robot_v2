@@ -1168,6 +1168,39 @@ Limit: the tests are compiled but have never run against a real implementation, 
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
 
+## Movement tickets removed (owner decision) 2026-12-16
+
+Decision: TICKET/GRANT before every MOVE is removed. It was a project-specific step, not an
+industry standard (ODrive, RoboClaw, VESC, ros2_control use command + timeout). The one-time
+open ticket (HELLO -> OFFER -> OPEN, 100 ms) stays. New MOVE: `V1 MOVE <boot_id> <session>
+<seq> <left> <right>`. Still protecting motion: session + boot ID, strictly increasing
+sequence (a MOVE sent before a STOP has a lower number and is refused after it), STOP wins
+over every MOVE of the same cycle, inbox age <=100 ms, 500 ms lease, closed session after
+lease end / link loss / STOP overflow. Accepted trade-off: a MOVE delayed inside the peer
+before reaching the UART is not detected and may drive for at most one 500 ms lease; the peer
+must send only its newest demand (contract).
+
+Changed: contracts/motor-link.md (new section "Owner decision 2026-12-16: no movement
+tickets"), spec.md, data-model.md, research.md, plan.md, quickstart.md, tasks.md (T034/T035/
+T036/T038 wording; T030/T031 kept as done, with a note). Code: robot_link.h/.c (no TICKET
+command, MOVE has 7 fields, MAX_FIELDS 7, field renamed open_ticket), robot_session.h/.c (no
+GRANT reply, no movement ticket state, open-ticket names only). Tests: test_link_framing.c
+(MOVE without ticket; TICKET and old 8-field MOVE refused; uint64 checks moved to STOP),
+test_link_sessions.c (removed ticket_used_once, ticket_lifetime, new_grant_replaces_old,
+unseen_ticket_refused, stop_cancels_tickets; added move_needs_open_session,
+repeated_move_refused, stop_refuses_older_move; closed-session checks now send a MOVE),
+test_control_move.c (removed stop_wins_over_guessed_ticket; only_fresh_move_leaves_brake now
+uses a MOVE numbered below the STOP), test support files.
+
+Results: host 157/157 PASS (was 160; 8 ticket cases removed, 3 added, framing cases kept).
+Deliberately broken code was caught: STOP not taking its number (2 tests fail), MOVE ignoring
+the sequence (5), STOP not winning in the same cycle (2), no inbox age check (1), parser
+accepting the old 8-field MOVE (1). "No open session needed" alone is still refused by the
+session-number check; 3 closed-session tests fail when that check is broken. Code restored
+after each check. ARM normal 3a1d0a1b5b73..., g0 5b7cfd526587..., fi 02640075659c... all PASS.
+Stack: robot_session_cycle 176 B, handle_move/handle_stop 48 B each.
+Not measured: real MOVE->ACK round trip on the board (T035).
+
 ## T032: direction and duty adapter 2026-12-16
 
 Most of the adapter already existed from T014/T016 (robot_hw_apply_pair): whole-pair check,

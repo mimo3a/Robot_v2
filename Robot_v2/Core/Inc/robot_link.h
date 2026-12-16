@@ -126,7 +126,7 @@ uint32_t robot_link_tx_free(const RobotLinkTxQueue *queue);
  *   Example: V1 HELLO FEDCBA9876543210FEDCBA9876543210*F4A8FE34
  *
  * The parser checks only the format and the CRC (cyclic redundancy check).
- * It does not decide whether a session, ticket or sequence number is right:
+ * It does not decide whether a session, open ticket or sequence number is right:
  * only the control task does that (T030). The parser never changes any
  * robot state; it only fills in a frame description.
  * ------------------------------------------------------------------------ */
@@ -135,12 +135,13 @@ uint32_t robot_link_tx_free(const RobotLinkTxQueue *queue);
  * the partial frame away. */
 #define ROBOT_LINK_MAX_GAP_MS 50u
 
-/* Frames the bench computer (the peer) may send to the MCU. */
+/* Frames the bench computer (the peer) may send to the MCU.
+ * There is no TICKET command: movement tickets were removed on 2026-12-16
+ * (owner decision). A MOVE needs only the session and a new sequence number. */
 typedef enum {
     ROBOT_LINK_HELLO,   /* V1 HELLO <peer_id> */
     ROBOT_LINK_OPEN,    /* V1 OPEN <boot_id> <peer_id> <open_ticket> */
-    ROBOT_LINK_TICKET,  /* V1 TICKET <boot_id> <session> */
-    ROBOT_LINK_MOVE,    /* V1 MOVE <boot_id> <session> <sequence> <ticket> <left> <right> */
+    ROBOT_LINK_MOVE,    /* V1 MOVE <boot_id> <session> <sequence> <left> <right> */
     ROBOT_LINK_STOP     /* V1 STOP <boot_id> <session> <sequence> */
 } RobotLinkCommand;
 
@@ -153,7 +154,7 @@ typedef struct {
     char peer_id[ROBOT_LINK_ID_CHARS + 1u];
     uint64_t session;
     uint64_t sequence;
-    uint64_t ticket;
+    uint64_t open_ticket; /* OPEN only */
     int16_t left_percent;
     int16_t right_percent;
 } RobotLinkFrame;

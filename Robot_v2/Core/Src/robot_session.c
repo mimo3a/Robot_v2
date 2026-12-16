@@ -2,11 +2,11 @@
 
 #include <string.h>
 
-/* Bench link sessions, tickets and MOVE/STOP commands (T030).
+/* Bench link sessions and MOVE/STOP commands (T030).
  * See robot_session.h for the overview and the order of one cycle.
  *
  * Main rule: a frame is checked completely first. Only when every check
- * passed does anything change (sequence number, ticket, session, motors).
+ * passed does anything change (sequence number, open ticket, session, motors).
  * A refused frame changes nothing. */
 
 /* ------------------------------------------------------------------------
@@ -35,17 +35,17 @@ static bool older_than(uint32_t now_ms, uint32_t since_ms, uint32_t limit_ms)
     return age_ms > limit_ms;
 }
 
-/* Give the next ticket number (open ticket or movement ticket).
+/* Give the next open ticket number.
  * Returns false when the counter is used up: then the link needs a restart.
- * The counter never wraps back to small numbers, so an old ticket can never
- * become valid again. */
-static bool take_ticket_number(RobotSession *session, uint64_t *ticket)
+ * The counter never wraps back to small numbers, so an old open ticket can
+ * never become valid again. */
+static bool take_open_ticket_number(RobotSession *session, uint64_t *open_ticket)
 {
-    if (session->next_ticket == UINT64_MAX) {
+    if (session->next_open_ticket == UINT64_MAX) {
         return false;
     }
-    *ticket = session->next_ticket;
-    session->next_ticket = session->next_ticket + 1u;
+    *open_ticket = session->next_open_ticket;
+    session->next_open_ticket = session->next_open_ticket + 1u;
     return true;
 }
 
@@ -69,20 +69,19 @@ static RobotSessionReply *add_reply(const RobotSession *session,
     return reply;
 }
 
-/* End the current session. Its movement ticket is gone too.
+/* End the current session.
  * If the motors are driving, they are turned off (LINK_DISABLED).
  * BRAKE and the other states stay as they are. */
 static void end_session(RobotSession *session, RobotControl *control)
 {
     session->session_open = false;
-    session->move_ticket_valid = false;
 
     if (control->state == ROBOT_CONTROL_DRIVE) {
         robot_control_link_event(control, ROBOT_LINK_EVENT_LOSS);
     }
 }
 
-/* Checks shared by TICKET, MOVE and STOP: the frame is fresh enough, it has
+/* Checks shared by MOVE and STOP: the frame is fresh enough, it has
  * this start's boot ID, and it belongs to the current open session. */
 static bool frame_in_current_session(const RobotSession *session,
                                      const RobotLinkFrame *frame, uint32_t now_ms)
@@ -124,23 +123,18 @@ static void accept_sequence(RobotSession *session, RobotControl *control, uint64
 }
 
 /* ------------------------------------------------------------------------
- * Step 1: old tickets
+ * Step 1: old open ticket
  * ------------------------------------------------------------------------ */
 
-/* Throw away tickets older than 100 ms. This runs every cycle, so a ticket
+/* Throw away an open ticket older than 100 ms. This runs every cycle, so it
  * is gone long before the millisecond clock could wrap and make it look
  * new again. */
-static void forget_old_tickets(RobotSession *session, uint32_t now_ms)
+static void forget_old_open_ticket(RobotSession *session, uint32_t now_ms)
 {
     if (session->offer_valid) {
-        if (older_than(now_ms, session->offer_given_ms, ROBOT_SESSION_TICKET_LIFETIME_MS)) {
+        if (older_than(now_ms, session->offer_given_ms,
+                       ROBOT_SESSION_OPEN_TICKET_LIFETIME_MS)) {
             session->offer_valid = false;
-        }
-    }
-    if (session->move_ticket_valid) {
-        if (older_than(now_ms, session->move_ticket_given_ms,
-                       ROBOT_SESSION_TICKET_LIFETIME_MS)) {
-            session->move_ticket_valid = false;
         }
     }
 }
@@ -173,9 +167,9 @@ static bool handle_stop(RobotSession *session, RobotControl *control,
         return false;
     }
 
-    /* Accepted: every movement ticket given before this STOP is invalid. */
+    /* Accepted. From now on only a MOVE with a higher sequence number than
+     * this STOP can count, so a MOVE sent before the STOP is refused. */
     session_number = session->session;
-    session->move_ticket_valid = false;
     accept_sequence(session, control, frame->sequence);
 
     ack = add_reply(session, replies, reply_count, ROBOT_SESSION_REPLY_ACK);
@@ -250,7 +244,7 @@ static void handle_hello(RobotSession *session, const RobotLinkFrame *frame, uin
     if (older_than(now_ms, frame->received_ms, ROBOT_SESSION_MAX_FRAME_AGE_MS)) {
         return;
     }
-    if (!take_ticket_number(session, &open_ticket)) {
+    if (!take_open_ticket_number(session, &open_ticket)) {
         return;
     }
 
@@ -262,7 +256,7 @@ static void handle_hello(RobotSession *session, const RobotLinkFrame *frame, uin
     offer = add_reply(session, replies, reply_count, ROBOT_SESSION_REPLY_OFFER);
     if (offer != NULL) {
         copy_id(offer->peer_id, frame->peer_id);
-        offer->ticket = open_ticket;
+        offer->open_ticket = open_ticket;
     }
 }
 
@@ -289,13 +283,13 @@ static void handle_open(RobotSession *session, RobotControl *control,
     if (!session->offer_valid) {
         return;
     }
-    if (frame->ticket != session->offer_ticket) {
+    if (frame->open_ticket != session->offer_ticket) {
         return;
     }
     if (!same_id(frame->peer_id, session->offer_peer_id)) {
         return;
     }
-    if (older_than(now_ms, session->offer_given_ms, ROBOT_SESSION_TICKET_LIFETIME_MS)) {
+    if (older_than(now_ms, session->offer_given_ms, ROBOT_SESSION_OPEN_TICKET_LIFETIME_MS)) {
         return;
     }
     /* Session numbers never wrap: at the largest value no more sessions. */
@@ -315,7 +309,6 @@ static void handle_open(RobotSession *session, RobotControl *control,
     session->session = new_session;
     copy_id(session->peer_id, frame->peer_id);
     session->last_sequence = 0u;
-    session->move_ticket_valid = false;
 
     opened = add_reply(session, replies, reply_count, ROBOT_SESSION_REPLY_OPENED);
     if (opened != NULL) {
@@ -324,34 +317,8 @@ static void handle_open(RobotSession *session, RobotControl *control,
     }
 }
 
-/* TICKET: give a new movement ticket. It replaces the older one. */
-static void handle_ticket(RobotSession *session, const RobotLinkFrame *frame, uint32_t now_ms,
-                          RobotSessionReply replies[ROBOT_SESSION_MAX_REPLIES],
-                          uint32_t *reply_count)
-{
-    uint64_t ticket = 0u;
-    RobotSessionReply *grant;
-
-    if (!frame_in_current_session(session, frame, now_ms)) {
-        return;
-    }
-    if (!take_ticket_number(session, &ticket)) {
-        return;
-    }
-
-    session->move_ticket_valid = true;
-    session->move_ticket = ticket;
-    session->move_ticket_given_ms = now_ms;
-
-    grant = add_reply(session, replies, reply_count, ROBOT_SESSION_REPLY_GRANT);
-    if (grant != NULL) {
-        grant->session = session->session;
-        grant->ticket = ticket;
-    }
-}
-
 /* MOVE: check everything, let control set both wheels, and only then use up
- * the ticket and the sequence number and send the ACK. */
+ * the sequence number and send the ACK. */
 static void handle_move(RobotSession *session, RobotControl *control,
                         const RobotLinkFrame *frame, uint32_t now_ms, bool stop_accepted,
                         RobotSessionReply replies[ROBOT_SESSION_MAX_REPLIES],
@@ -373,18 +340,9 @@ static void handle_move(RobotSession *session, RobotControl *control,
     if (!sequence_is_new(session, frame->sequence)) {
         return;
     }
-    if (!session->move_ticket_valid) {
-        return;
-    }
-    if (frame->ticket != session->move_ticket) {
-        return;
-    }
-    if (older_than(now_ms, session->move_ticket_given_ms, ROBOT_SESSION_TICKET_LIFETIME_MS)) {
-        return;
-    }
 
     /* Control checks the fault latch and the range and writes both wheels.
-     * Any refusal here also leaves ticket and sequence unused. */
+     * Any refusal here also leaves the sequence number unused. */
     demand.left_percent = frame->left_percent;
     demand.right_percent = frame->right_percent;
     result = robot_control_move(control, demand, now_ms);
@@ -392,9 +350,8 @@ static void handle_move(RobotSession *session, RobotControl *control,
         return;
     }
 
-    /* Accepted: the ticket is used up and the sequence number is taken. */
+    /* Accepted: the sequence number is taken. */
     session_number = session->session;
-    session->move_ticket_valid = false;
     accept_sequence(session, control, frame->sequence);
 
     ack = add_reply(session, replies, reply_count, ROBOT_SESSION_REPLY_ACK);
@@ -416,9 +373,6 @@ static void handle_normal(RobotSession *session, RobotControl *control,
         break;
     case ROBOT_LINK_OPEN:
         handle_open(session, control, frame, now_ms, replies, reply_count);
-        break;
-    case ROBOT_LINK_TICKET:
-        handle_ticket(session, frame, now_ms, replies, reply_count);
         break;
     case ROBOT_LINK_MOVE:
         handle_move(session, control, frame, now_ms, stop_accepted, replies, reply_count);
@@ -474,7 +428,7 @@ void robot_session_init(RobotSession *session, const char *boot_id)
 {
     memset(session, 0, sizeof(*session));
     session->next_session = 1u;
-    session->next_ticket = 1u;
+    session->next_open_ticket = 1u;
 
     if (boot_id == NULL) {
         /* The RNG failed: no boot ID, so the link stays closed. */
@@ -500,7 +454,7 @@ uint32_t robot_session_cycle(RobotSession *session, RobotSessionInbox *inbox,
     normal_end = inbox->normal_written;
 
     /* Step 1. */
-    forget_old_tickets(session, now_ms);
+    forget_old_open_ticket(session, now_ms);
 
     /* Step 2: all waiting STOP frames, before any MOVE. */
     while (inbox->stop_read != stop_end) {

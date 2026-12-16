@@ -34,9 +34,8 @@ void wait_ms(Bench *bench, uint32_t milliseconds);
 /* Frames as the T029 parser would deliver them. received_ms is set by send(). */
 RobotLinkFrame hello_frame(const char *peer_id);
 RobotLinkFrame open_frame(const char *boot_id, const char *peer_id, uint64_t open_ticket);
-RobotLinkFrame ticket_frame(const char *boot_id, uint64_t session);
 RobotLinkFrame move_frame(const char *boot_id, uint64_t session, uint64_t sequence,
-                          uint64_t ticket, int16_t left_percent, int16_t right_percent);
+                          int16_t left_percent, int16_t right_percent);
 RobotLinkFrame stop_frame(const char *boot_id, uint64_t session, uint64_t sequence);
 
 /* Give a frame to the control side, received now. Returns false if not taken. */
@@ -63,9 +62,7 @@ void clear_replies(Bench *bench);
 bool open_session(Bench *bench);
 /* HELLO -> OFFER only. Gives the open ticket. */
 bool get_offer(Bench *bench, uint64_t *open_ticket);
-/* TICKET -> GRANT for the current session. Gives the movement ticket. */
-bool get_ticket(Bench *bench, uint64_t *ticket);
-/* New ticket, then MOVE with it in the current session. True if ACKed. */
+/* MOVE in the current session. True if ACKed. */
 bool move_acked(Bench *bench, uint64_t sequence, int16_t left_percent, int16_t right_percent);
 
 /* What control asks of the hardware now. */

@@ -22,7 +22,7 @@ python Robot_v2/Tools/motor_bench.py --help
 ```
 
 Expected: host tests cover startup/STOP/fatal priority, two-wheel validation, stale sessions and
-tickets, timeout arithmetic including uint32 tick wrap, counter wrap for 16/32 bits, independent
+open tickets, timeout arithmetic including uint32 tick wrap, counter wrap for 16/32 bits, independent
 signs, discontinuity after >20 ms gap, invalid/partial protocol frames, STOP queue dominance,
 64-bit position overflow and snapshot consistency. No tests energize hardware.
 
@@ -66,7 +66,7 @@ continuity is currently invalid. Right sign remains -1; left +1 is provisional.
 Do not enable evidence flags without the corresponding physical verification.
 
 Connect UART adapter TX -> PA3, RX <- PA2, common ground with verified 3.3 V levels. Use
-[link contract](contracts/motor-link.md) for framing/handshake/tickets. Planned CLI:
+[link contract](contracts/motor-link.md) for framing/handshake/sequence rules. Planned CLI:
 
 ```powershell
 python Robot_v2/Tools/motor_bench.py --port COM7 status
@@ -97,7 +97,7 @@ python Robot_v2/Tools/motor_bench.py --port COM7 move --left 10 --right 0 --dura
 python Robot_v2/Tools/motor_bench.py --port COM7 stop --observe-ms 60000
 ```
 
-move renews at 10 Hz with new tickets and ends by STOP, not by silently holding its last MOVE.
+move renews at 10 Hz with new sequence numbers and ends by STOP, not by silently holding its last MOVE.
 An explicit STOP selects persistent BRAKE. The test peer must print that it remains electrically
 braked after exit; loss of the peer does not release BRAKE. Independent power removal remains
 available. Fault/reset disables. Never equate CLI success or ACK with measured stopped wheels.
@@ -107,7 +107,7 @@ available. Fault/reset disables. Never equate CLI success or ACK with measured s
 | SC-001 | 20 power-ons and 20 resets with no MOVE/STOP; separate STOP-before-first-MOVE case | Disabled until readiness; valid explicit STOP after readiness selects BRAKE without a drive pulse; pre-ready commands rejected |
 | SC-002 | 20 STOP, 20 detected fatal faults, 20 lost-command runs | Brake begins <=100 ms after STOP; fatal disable <=100 ms; lost-command disable <=600 ms from last accepted MOVE |
 | SC-003 | Zero, signed extremes and beyond-range values, independent wheels | Pair atomic, zero wheel disabled, valid apply <=100 ms; rejected frames never refresh lease |
-| SC-004 | 20 reconnects/resets, replay old frames/tickets and concurrent STOP/MOVE | No automatic resumption; STOP wins, only post-STOP fresh ticket can MOVE |
+| SC-004 | 20 reconnects/resets, replay old frames and concurrent STOP/MOVE | No automatic resumption; STOP wins, only a MOVE with a higher sequence than the STOP can move |
 | SC-005 | 20 direction changes per wheel; 20 STOP observations >=60 s each | No direction overlap, brake uninterrupted while healthy, fresh MOVE exits brake; 60 s is not thermal lifetime proof |
 | SC-006 | Both directions/wraps per wheel, delayed/failed capture, independent rotation | Correct sign/delta; invalid/stale/continuity flags per wheel, no invented cable-health claims |
 | SC-007 | Saturate UART/USB and pause/disconnect peer/diagnostics | <=200 ms state availability while control/communication/link remain operational; 100 ms publication at <=7900 total bytes/s including bounded auxiliary traffic; all electrical deadlines preserved |
@@ -130,9 +130,9 @@ no claim of safety certification, parking hold, exact wheel speed or proven brak
 
 ## 6. Remediation verification
 
-Verify constitution v2.0.0 alignment without E-001. Test STOP in READY before any MOVE; fresh MOVE leaves BRAKE, reconnect alone does not. Control alone commits protocol session/ticket/sequence/lease state: exercise parser/control interleavings, stale queued frames and STOP/MOVE in the same cycle, including a fault immediately before commit. ACK must not precede acceptance and invalid input must not mutate sequence or lease. Keep a framed event receipt timestamp and reject queue age >100 ms.
+Verify constitution v2.0.0 alignment without E-001. Test STOP in READY before any MOVE; fresh MOVE leaves BRAKE, reconnect alone does not. Control alone commits protocol session/sequence/lease state: exercise parser/control interleavings, stale queued frames and STOP/MOVE in the same cycle, including a fault immediately before commit. ACK must not precede acceptance and invalid input must not mutate sequence or lease. Keep a framed event receipt timestamp and reject queue age >100 ms.
 
-At maximum encoded widths including optional CR, measure the three-line snapshot <=480 bytes and ACK/GRANT pair <=210 bytes. Ten of each per second use <=6900 bytes/s; auxiliary traffic is capped at 1000 bytes/s, for <=7900 combined. Verify normal traffic plus auxiliary bursts preserve <=200 ms complete snapshots and <=100 ms challenge lifetime; do not merely compare average baud rates. A burst test must show reserved response capacity and discarded/coalesced auxiliary messages rather than missing control deadlines.
+At maximum encoded widths including optional CR, measure the three-line snapshot <=480 bytes and the command reply <=210 bytes (ACK only). Ten of each per second use <=6900 bytes/s; auxiliary traffic is capped at 1000 bytes/s, for <=7900 combined. Verify normal traffic plus auxiliary bursts preserve <=200 ms complete snapshots and <=100 ms open-ticket lifetime; do not merely compare average baud rates. A burst test must show reserved response capacity and discarded/coalesced auxiliary messages rather than missing control deadlines.
 
 
 ## 7. Repository-review execution order and decisions
@@ -154,8 +154,8 @@ It cannot close SC-001..SC-008 or permit modes that depend on an invalid encoder
 
 D-WDG is approved: <=200 ms from last completed healthy control cycle (including DISABLED) to actual Low of all PD0-PD3, inclusive of IWDG/reset/output latency; external pull-downs hold reset Low. Test task freeze, IRQ-off and missing refresh. IWDG32/79 stays a candidate until LSI/startup/minimum refresh and maximum disable are validated.
 D-SKEW is approved: <=1 ms on actual paired PWM/EN output changes, not registers or mechanical wheel response. Fault disable does not wait for sync.
-D-RATE: existing 10 Hz MOVE/telemetry, ticket100 ms and lease500 ms remain unchanged. Measure
-full ticket issue-to-commit latency, not just inter-MOVE interval. 20 Hz renewal would require
+D-RATE: existing 10 Hz MOVE/telemetry and lease 500 ms remain unchanged (movement tickets removed
+2026-12-16). Measure send-to-ACK latency, not just inter-MOVE interval. 20 Hz renewal would require
 a new coordinated budget/format/rate decision; it is not implicitly enabled by test-tool examples.
 
 Run non-powered scheduling/UART/fault/resource baseline first, then repeat the same timing and
@@ -191,4 +191,4 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 Приёмка: control-task freeze, IRQ-off, missing refresh, штатный DISABLED, reset/boot,
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
 Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
-10 Hz MOVE/telemetry, ticket100 ms, lease500 ms и полный G2 сохраняются.
+10 Hz MOVE/telemetry, open ticket 100 ms, lease 500 ms и полный G2 сохраняются.

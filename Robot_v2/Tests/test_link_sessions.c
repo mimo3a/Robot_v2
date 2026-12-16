@@ -1,10 +1,11 @@
-/* T031: PC tests for bench link sessions and tickets (contracts/motor-link.md).
+/* T031: PC tests for bench link sessions (contracts/motor-link.md).
+ * Movement tickets (TICKET/GRANT) were removed on 2026-12-16 (owner decision):
+ * a MOVE needs only the session and a new, higher sequence number.
  *
  * Words used here:
  *   boot ID      - random 32-digit number the MCU makes at every start (RNG).
  *   open ticket  - one-use number from OFFER, needed once for OPEN.
  *   session      - number from OPENED; every later frame must carry it.
- *   ticket       - one-use number from GRANT, needed for exactly one MOVE.
  *   sequence     - MOVE/STOP number from the peer; must go up in a session.
  *   lease        - a MOVE keeps the motors running for 500 ms only.
  *
@@ -33,12 +34,11 @@ static Bench bench;
  * Opening a session
  * ------------------------------------------------------------------------ */
 
-/* HELLO -> OFFER, OPEN -> OPENED, TICKET -> GRANT. None of it moves a motor. */
+/* HELLO -> OFFER, OPEN -> OPENED. Neither moves a motor. */
 static int handshake(void)
 {
     SessionReply offer;
     SessionReply opened;
-    SessionReply grant;
 
     bench_start(&bench);
 
@@ -50,17 +50,10 @@ static int handshake(void)
     clear_replies(&bench);
 
     /* OPEN with that ticket: the MCU confirms a session. */
-    send_and_cycle(&bench, open_frame(BOOT, PEER, offer.ticket));
+    send_and_cycle(&bench, open_frame(BOOT, PEER, offer.open_ticket));
     CHECK(newest_reply(&bench, SESSION_REPLY_OPENED, &opened));
     CHECK(strcmp(opened.boot_id, BOOT) == 0);
     CHECK(strcmp(opened.peer_id, PEER) == 0);
-    clear_replies(&bench);
-
-    /* TICKET in that session: the MCU grants a movement ticket. */
-    send_and_cycle(&bench, ticket_frame(BOOT, opened.session));
-    CHECK(newest_reply(&bench, SESSION_REPLY_GRANT, &grant));
-    CHECK(strcmp(grant.boot_id, BOOT) == 0);
-    CHECK(grant.session == opened.session);
 
     /* Still no motion: no ACK, motors off, nothing driven. */
     CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
@@ -172,7 +165,6 @@ static int new_offer_replaces_old(void)
 static int new_session_ends_old(void)
 {
     uint64_t old_session = 0u;
-    uint64_t ticket = 0u;
 
     bench_start(&bench);
     CHECK(open_session(&bench));
@@ -181,13 +173,8 @@ static int new_session_ends_old(void)
     CHECK(open_session(&bench));
     CHECK(bench.session > old_session);
 
-    /* The old session gets no ticket. */
-    send_and_cycle(&bench, ticket_frame(BOOT, old_session));
-    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
-
-    /* MOVE and STOP in the old session are refused, even with a fresh ticket. */
-    CHECK(get_ticket(&bench, &ticket));
-    send_and_cycle(&bench, move_frame(BOOT, old_session, 1u, ticket, 30, 30));
+    /* MOVE and STOP in the old session are refused. */
+    send_and_cycle(&bench, move_frame(BOOT, old_session, 1u, 30, 30));
     send_and_cycle(&bench, stop_frame(BOOT, old_session, 2u));
     CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
     CHECK(both_wheels_disabled(&bench));
@@ -197,16 +184,10 @@ static int new_session_ends_old(void)
 /* Frames with the boot ID of an earlier start are refused. */
 static int old_boot_refused(void)
 {
-    uint64_t ticket = 0u;
-
     bench_start(&bench);
     CHECK(open_session(&bench));
 
-    send_and_cycle(&bench, ticket_frame(OLD_BOOT, bench.session));
-    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
-
-    CHECK(get_ticket(&bench, &ticket));
-    send_and_cycle(&bench, move_frame(OLD_BOOT, bench.session, 1u, ticket, 30, 30));
+    send_and_cycle(&bench, move_frame(OLD_BOOT, bench.session, 1u, 30, 30));
     send_and_cycle(&bench, stop_frame(OLD_BOOT, bench.session, 2u));
     CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
     CHECK(control_state(&bench) == ROBOT_CONTROL_READY_DISABLED);
@@ -214,84 +195,33 @@ static int old_boot_refused(void)
     return 0;
 }
 
+/* A MOVE needs an open session. Before OPEN nothing moves. */
+static int move_needs_open_session(void)
+{
+    bench_start(&bench);
+
+    send_and_cycle(&bench, move_frame(BOOT, 1u, 1u, 30, 30));
+    CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
+    CHECK(both_wheels_disabled(&bench));
+    CHECK(drive_count(&bench) == 0u);
+    return 0;
+}
+
 
 /* ------------------------------------------------------------------------
- * Movement tickets
+ * Old and delayed MOVE frames
  * ------------------------------------------------------------------------ */
 
-/* A movement ticket works for one MOVE only. */
-static int ticket_used_once(void)
+/* The same MOVE twice (for example sent again by mistake): only the first
+ * one counts, because its sequence number is used up. */
+static int repeated_move_refused(void)
 {
-    uint64_t ticket = 0u;
-
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, ticket, 30, 30));
-    CHECK(got_ack(&bench, 1u));
-    clear_replies(&bench);
-
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, 60, 60));
-    CHECK(!got_ack(&bench, 2u));
+    CHECK(move_acked(&bench, 1u, 30, 30));
+    CHECK(!move_acked(&bench, 1u, 60, 60));
     CHECK(wheel_output(&bench, ROBOT_WHEEL_LEFT).demand_percent == 30);
-    return 0;
-}
-
-/* A movement ticket lives 100 ms from the GRANT. */
-static int ticket_lifetime(void)
-{
-    uint64_t ticket = 0u;
-
-    bench_start(&bench);
-    CHECK(open_session(&bench));
-
-    CHECK(get_ticket(&bench, &ticket));
-    wait_ms(&bench, 100u);
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, ticket, 30, 30));
-    CHECK(got_ack(&bench, 1u));
-    clear_replies(&bench);
-
-    CHECK(get_ticket(&bench, &ticket));
-    wait_ms(&bench, 101u);
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, 60, 60));
-    CHECK(!got_ack(&bench, 2u));
-    return 0;
-}
-
-/* Only the newest movement ticket is valid. */
-static int new_grant_replaces_old(void)
-{
-    uint64_t first = 0u;
-    uint64_t second = 0u;
-
-    bench_start(&bench);
-    CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &first));
-    CHECK(get_ticket(&bench, &second));
-    CHECK(first != second);
-
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, first, 30, 30));
-    CHECK(!got_ack(&bench, 1u));
-
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, second, 30, 30));
-    CHECK(got_ack(&bench, 1u));
-    return 0;
-}
-
-/* A ticket number that was never granted is refused. */
-static int unseen_ticket_refused(void)
-{
-    uint64_t ticket = 0u;
-
-    bench_start(&bench);
-    CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
-
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, ticket + 1u, 30, 30));
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket + 1000u, 30, 30));
-    CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
-    CHECK(drive_count(&bench) == 0u);
     return 0;
 }
 
@@ -299,13 +229,10 @@ static int unseen_ticket_refused(void)
  * refused, even though it was never used before. */
 static int delayed_move_refused(void)
 {
-    uint64_t ticket = 0u;
-
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
-    CHECK(send(&bench, move_frame(BOOT, bench.session, 1u, ticket, 30, 30)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 1u, 30, 30)));
     wait_ms(&bench, 101u);
     cycle(&bench);
 
@@ -315,25 +242,25 @@ static int delayed_move_refused(void)
     return 0;
 }
 
-/* STOP makes every movement ticket granted before it invalid. */
-static int stop_cancels_tickets(void)
+/* A MOVE that was sent before a STOP has a lower number than the STOP.
+ * If it arrives after the STOP (it was late), it is refused and the wheels
+ * keep braking. A MOVE sent after the STOP has a higher number and works. */
+static int stop_refuses_older_move(void)
 {
-    uint64_t ticket = 0u;
-
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
-    send_and_cycle(&bench, stop_frame(BOOT, bench.session, 1u));
-    CHECK(got_ack(&bench, 1u));
+    send_and_cycle(&bench, stop_frame(BOOT, bench.session, 3u));
+    CHECK(got_ack(&bench, 3u));
     clear_replies(&bench);
 
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket, 30, 30));
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, 30, 30));
     CHECK(!got_ack(&bench, 2u));
     CHECK(both_wheels_braking(&bench));
+    CHECK(drive_count(&bench) == 0u);
 
-    /* A ticket granted after the STOP works. */
-    CHECK(move_acked(&bench, 3u, 30, 30));
+    CHECK(move_acked(&bench, 4u, 30, 30));
+    CHECK(control_state(&bench) == ROBOT_CONTROL_DRIVE);
     return 0;
 }
 
@@ -359,21 +286,18 @@ static int sequence_goes_up(void)
     return 0;
 }
 
-/* A refused MOVE uses up nothing: not its sequence number, not its ticket. */
+/* A refused MOVE does not use up its sequence number. */
 static int refused_move_changes_nothing(void)
 {
-    uint64_t ticket = 0u;
-
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
-    /* Same numbers, but the boot ID is wrong: refused. */
-    send_and_cycle(&bench, move_frame(OLD_BOOT, bench.session, 5u, ticket, 30, 30));
+    /* Same number, but the boot ID is wrong: refused. */
+    send_and_cycle(&bench, move_frame(OLD_BOOT, bench.session, 5u, 30, 30));
     CHECK(!got_ack(&bench, 5u));
 
-    /* The correct MOVE with the same sequence and ticket still works. */
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 5u, ticket, 30, 30));
+    /* The correct MOVE with the same sequence number still works. */
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 5u, 30, 30));
     CHECK(got_ack(&bench, 5u));
     return 0;
 }
@@ -383,23 +307,21 @@ static int refused_move_changes_nothing(void)
  * Lease (500 ms of driving per accepted MOVE)
  * ------------------------------------------------------------------------ */
 
-/* Only a new accepted MOVE extends the 500 ms. A refused MOVE, a TICKET
- * request or a HELLO do not keep the motors running. */
+/* Only a new accepted MOVE extends the 500 ms. A refused MOVE or a HELLO
+ * do not keep the motors running. */
 static int only_accepted_move_extends_lease(void)
 {
-    uint64_t ticket = 0u;
-
     bench_start(&bench);
     CHECK(open_session(&bench));
     CHECK(move_acked(&bench, 1u, 50, 50));
     CHECK(control_state(&bench) == ROBOT_CONTROL_DRIVE);
 
-    /* After 300 ms: a refused MOVE (never granted ticket), a TICKET, a HELLO. */
+    /* After 300 ms: a refused MOVE (repeated number 1) and a HELLO. */
     wait_ms(&bench, 300u);
-    CHECK(get_ticket(&bench, &ticket));
-    send_and_cycle(&bench, move_frame(BOOT, bench.session, 2u, ticket + 1u, 50, 50));
+    clear_replies(&bench);
+    send_and_cycle(&bench, move_frame(BOOT, bench.session, 1u, 50, 50));
     send_and_cycle(&bench, hello_frame(PEER));
-    CHECK(!got_ack(&bench, 2u));
+    CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
 
     /* 499 ms after the accepted MOVE: still driving. */
     wait_ms(&bench, 199u);
@@ -415,7 +337,7 @@ static int only_accepted_move_extends_lease(void)
 }
 
 /* When the 500 ms run out, the session ends too (data-model.md):
- * the old session gets no more tickets. */
+ * a MOVE in the old session is refused. */
 static int lease_end_closes_session(void)
 {
     bench_start(&bench);
@@ -426,9 +348,8 @@ static int lease_end_closes_session(void)
     cycle(&bench);
     CHECK(both_wheels_disabled(&bench));
 
-    clear_replies(&bench);
-    send_and_cycle(&bench, ticket_frame(BOOT, bench.session));
-    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
+    CHECK(!move_acked(&bench, 2u, 50, 50));
+    CHECK(both_wheels_disabled(&bench));
     return 0;
 }
 
@@ -451,9 +372,9 @@ static int stop_overflow_ends_drive(void)
     CHECK(control_state(&bench) != ROBOT_CONTROL_DRIVE);
     CHECK(both_wheels_disabled(&bench));
 
-    clear_replies(&bench);
-    send_and_cycle(&bench, ticket_frame(BOOT, bench.session));
-    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
+    /* The session is closed: a MOVE in it is refused. */
+    CHECK(!move_acked(&bench, 20u, 50, 50));
+    CHECK(both_wheels_disabled(&bench));
     return 0;
 }
 
@@ -484,7 +405,7 @@ static int new_session_keeps_brake(void)
     return 0;
 }
 
-/* After a link loss, motion needs a new OPEN, a new ticket and a new MOVE. */
+/* After a link loss, motion needs a new OPEN and a new MOVE. */
 static int link_loss_needs_new_session(void)
 {
     uint64_t old_session = 0u;
@@ -498,10 +419,11 @@ static int link_loss_needs_new_session(void)
     cycle(&bench);
     CHECK(both_wheels_disabled(&bench));
 
-    /* The old session gets no more tickets. */
+    /* A MOVE in the old session is refused. */
     clear_replies(&bench);
-    send_and_cycle(&bench, ticket_frame(BOOT, old_session));
-    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
+    send_and_cycle(&bench, move_frame(BOOT, old_session, 2u, 50, 50));
+    CHECK(count_replies(&bench, SESSION_REPLY_ACK) == 0u);
+    CHECK(both_wheels_disabled(&bench));
 
     /* A new session works. Its sequence numbers start again at 1. */
     CHECK(open_session(&bench));
@@ -532,7 +454,6 @@ static bool feed_text(RobotLinkParser *parser, const char *text, uint32_t now_ms
  * The half frame does nothing; the whole frame is accepted. */
 static int frame_split_across_cycles(void)
 {
-    uint64_t ticket = 0u;
     char body[160];
     char line[180];
     RobotLinkParser parser;
@@ -540,11 +461,10 @@ static int frame_split_across_cycles(void)
 
     bench_start(&bench);
     CHECK(open_session(&bench));
-    CHECK(get_ticket(&bench, &ticket));
 
     /* Build the MOVE text with its CRC (cyclic redundancy check). */
-    snprintf(body, sizeof(body), "V1 MOVE %s %llu 1 %llu 30 -30",
-             BOOT, (unsigned long long)bench.session, (unsigned long long)ticket);
+    snprintf(body, sizeof(body), "V1 MOVE %s %llu 1 30 -30",
+             BOOT, (unsigned long long)bench.session);
     snprintf(line, sizeof(line), "%s*%08lX\n",
              body, (unsigned long)robot_link_crc32(body, strlen(body)));
 
@@ -595,12 +515,10 @@ static const TestCase test_cases[] = {
     {"new_offer_replaces_old", new_offer_replaces_old},
     {"new_session_ends_old", new_session_ends_old},
     {"old_boot_refused", old_boot_refused},
-    {"ticket_used_once", ticket_used_once},
-    {"ticket_lifetime", ticket_lifetime},
-    {"new_grant_replaces_old", new_grant_replaces_old},
-    {"unseen_ticket_refused", unseen_ticket_refused},
+    {"move_needs_open_session", move_needs_open_session},
+    {"repeated_move_refused", repeated_move_refused},
     {"delayed_move_refused", delayed_move_refused},
-    {"stop_cancels_tickets", stop_cancels_tickets},
+    {"stop_refuses_older_move", stop_refuses_older_move},
     {"sequence_goes_up", sequence_goes_up},
     {"refused_move_changes_nothing", refused_move_changes_nothing},
     {"only_accepted_move_extends_lease", only_accepted_move_extends_lease},

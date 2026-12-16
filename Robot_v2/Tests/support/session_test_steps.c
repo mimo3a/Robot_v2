@@ -42,22 +42,12 @@ RobotLinkFrame open_frame(const char *boot_id, const char *peer_id, uint64_t ope
     frame.command = ROBOT_LINK_OPEN;
     copy_id(frame.boot_id, boot_id);
     copy_id(frame.peer_id, peer_id);
-    frame.ticket = open_ticket;
-    return frame;
-}
-
-RobotLinkFrame ticket_frame(const char *boot_id, uint64_t session)
-{
-    RobotLinkFrame frame;
-    memset(&frame, 0, sizeof(frame));
-    frame.command = ROBOT_LINK_TICKET;
-    copy_id(frame.boot_id, boot_id);
-    frame.session = session;
+    frame.open_ticket = open_ticket;
     return frame;
 }
 
 RobotLinkFrame move_frame(const char *boot_id, uint64_t session, uint64_t sequence,
-                          uint64_t ticket, int16_t left_percent, int16_t right_percent)
+                          int16_t left_percent, int16_t right_percent)
 {
     RobotLinkFrame frame;
     memset(&frame, 0, sizeof(frame));
@@ -65,7 +55,6 @@ RobotLinkFrame move_frame(const char *boot_id, uint64_t session, uint64_t sequen
     copy_id(frame.boot_id, boot_id);
     frame.session = session;
     frame.sequence = sequence;
-    frame.ticket = ticket;
     frame.left_percent = left_percent;
     frame.right_percent = right_percent;
     return frame;
@@ -159,7 +148,7 @@ bool get_offer(Bench *bench, uint64_t *open_ticket)
     if (!newest_reply(bench, SESSION_REPLY_OFFER, &offer)) {
         return false;
     }
-    *open_ticket = offer.ticket;
+    *open_ticket = offer.open_ticket;
     clear_replies(bench);
     return true;
 }
@@ -181,28 +170,10 @@ bool open_session(Bench *bench)
     return true;
 }
 
-bool get_ticket(Bench *bench, uint64_t *ticket)
-{
-    SessionReply grant;
-
-    clear_replies(bench);
-    send_and_cycle(bench, ticket_frame(BOOT, bench->session));
-    if (!newest_reply(bench, SESSION_REPLY_GRANT, &grant)) {
-        return false;
-    }
-    *ticket = grant.ticket;
-    clear_replies(bench);
-    return true;
-}
-
 bool move_acked(Bench *bench, uint64_t sequence, int16_t left_percent, int16_t right_percent)
 {
-    uint64_t ticket = 0u;
-
-    if (!get_ticket(bench, &ticket)) {
-        return false;
-    }
-    send_and_cycle(bench, move_frame(BOOT, bench->session, sequence, ticket,
+    clear_replies(bench);
+    send_and_cycle(bench, move_frame(BOOT, bench->session, sequence,
                                      left_percent, right_percent));
     return got_ack(bench, sequence);
 }

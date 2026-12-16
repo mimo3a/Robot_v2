@@ -14,12 +14,12 @@
  *   - one control cycle at a given time;
  *   - faults: fatal fault, failed hardware write, link loss.
  * What the tests look at:
- *   - replies of the MCU (OFFER, OPENED, GRANT, ACK), as values, not text;
+ *   - replies of the MCU (OFFER, OPENED, ACK), as values, not text;
  *   - the control state and the requested motor outputs (control.control);
  *   - how many times a driving output really reached the fake hardware.
  *
  * ERR replies are optional in the contract, so the tests never require one.
- * They only check that a bad frame gets no ACK/GRANT/OPENED and changes nothing.
+ * They only check that a bad frame gets no ACK/OPENED and changes nothing.
  */
 
 #include "control_test_adapter.h"
@@ -32,7 +32,6 @@
 typedef enum {
     SESSION_REPLY_OFFER,   /* V1 OFFER <boot_id> <peer_id> <open_ticket> */
     SESSION_REPLY_OPENED,  /* V1 OPENED <boot_id> <peer_id> <session> */
-    SESSION_REPLY_GRANT,   /* V1 GRANT <boot_id> <session> <ticket> */
     SESSION_REPLY_ACK,     /* V1 ACK <boot_id> <session> <seq> <state> */
     SESSION_REPLY_ERR      /* V1 ERR <code> (optional, never required by tests) */
 } SessionReplyKind;
@@ -44,7 +43,7 @@ typedef struct {
     char peer_id[ROBOT_LINK_ID_CHARS + 1u];
     uint64_t session;
     uint64_t sequence;
-    uint64_t ticket;          /* open ticket in OFFER, movement ticket in GRANT */
+    uint64_t open_ticket;     /* in OFFER only */
     RobotControlState state;  /* control state reported in ACK */
 } SessionReply;
 
