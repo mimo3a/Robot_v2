@@ -321,6 +321,33 @@ static int stop_wins_in_same_cycle(void)
     return 0;
 }
 
+/* STOP, TICKET and MOVE in one cycle. Ticket numbers go up by one, so the
+ * peer could guess the ticket that this TICKET will get. The MOVE must still
+ * be refused: after a valid STOP no MOVE of the same cycle counts. */
+static int stop_wins_over_guessed_ticket(void)
+{
+    uint64_t ticket = 0u;
+    uint64_t guessed = 0u;
+
+    bench_start(&bench);
+    CHECK(open_session(&bench));
+    CHECK(move_acked(&bench, 1u, 30, 30));
+
+    /* The last granted ticket tells the peer the next number. */
+    CHECK(get_ticket(&bench, &ticket));
+    guessed = ticket + 1u;
+
+    CHECK(send(&bench, stop_frame(BOOT, bench.session, 2u)));
+    CHECK(send(&bench, ticket_frame(BOOT, bench.session)));
+    CHECK(send(&bench, move_frame(BOOT, bench.session, 3u, guessed, 80, 80)));
+    cycle(&bench);
+
+    CHECK(got_ack(&bench, 2u));
+    CHECK(!got_ack(&bench, 3u));
+    CHECK(both_wheels_braking(&bench));
+    return 0;
+}
+
 /* A wrong STOP (old session, old boot ID, repeated number) in the same cycle
  * must not block a correct MOVE. */
 static int bad_stop_does_not_block_move(void)
@@ -441,6 +468,7 @@ static const TestCase test_cases[] = {
     {"stop_brakes", stop_brakes},
     {"stop_needs_new_sequence", stop_needs_new_sequence},
     {"stop_wins_in_same_cycle", stop_wins_in_same_cycle},
+    {"stop_wins_over_guessed_ticket", stop_wins_over_guessed_ticket},
     {"bad_stop_does_not_block_move", bad_stop_does_not_block_move},
     {"stop_taken_when_queue_full", stop_taken_when_queue_full},
     {"only_fresh_move_leaves_brake", only_fresh_move_leaves_brake},

@@ -414,6 +414,49 @@ static int only_accepted_move_extends_lease(void)
     return 0;
 }
 
+/* When the 500 ms run out, the session ends too (data-model.md):
+ * the old session gets no more tickets. */
+static int lease_end_closes_session(void)
+{
+    bench_start(&bench);
+    CHECK(open_session(&bench));
+    CHECK(move_acked(&bench, 1u, 50, 50));
+
+    wait_ms(&bench, 500u);
+    cycle(&bench);
+    CHECK(both_wheels_disabled(&bench));
+
+    clear_replies(&bench);
+    send_and_cycle(&bench, ticket_frame(BOOT, bench.session));
+    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
+    return 0;
+}
+
+/* More STOP frames than STOP places before one cycle: one STOP is lost.
+ * We cannot know whether it was valid, so the next cycle turns DRIVE off
+ * and ends the session. */
+static int stop_overflow_ends_drive(void)
+{
+    const uint64_t wrong_session = 999u;
+
+    bench_start(&bench);
+    CHECK(open_session(&bench));
+    CHECK(move_acked(&bench, 1u, 50, 50));
+
+    /* A STOP is always taken, even when its places are full. */
+    for (uint64_t i = 0u; i < 5u; ++i) {
+        CHECK(send(&bench, stop_frame(BOOT, wrong_session, 10u + i)));
+    }
+    cycle(&bench);
+    CHECK(control_state(&bench) != ROBOT_CONTROL_DRIVE);
+    CHECK(both_wheels_disabled(&bench));
+
+    clear_replies(&bench);
+    send_and_cycle(&bench, ticket_frame(BOOT, bench.session));
+    CHECK(count_replies(&bench, SESSION_REPLY_GRANT) == 0u);
+    return 0;
+}
+
 /* A new OPEN while driving turns the motors off. */
 static int new_session_stops_drive(void)
 {
@@ -561,6 +604,8 @@ static const TestCase test_cases[] = {
     {"sequence_goes_up", sequence_goes_up},
     {"refused_move_changes_nothing", refused_move_changes_nothing},
     {"only_accepted_move_extends_lease", only_accepted_move_extends_lease},
+    {"lease_end_closes_session", lease_end_closes_session},
+    {"stop_overflow_ends_drive", stop_overflow_ends_drive},
     {"new_session_stops_drive", new_session_stops_drive},
     {"new_session_keeps_brake", new_session_keeps_brake},
     {"link_loss_needs_new_session", link_loss_needs_new_session},

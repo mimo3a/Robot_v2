@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void observe(ControlTestRig *rig)
+void control_test_observe(ControlTestRig *rig)
 {
     uint32_t i;
     for (i = rig->observed_trace_count; i < rig->hardware.trace_count; ++i) {
@@ -48,13 +48,13 @@ void control_test_init(ControlTestRig *rig)
     memset(rig, 0, sizeof(*rig));
     hardware_test_init(&rig->hardware);
     robot_control_init(&rig->control);
-    observe(rig);
+    control_test_observe(rig);
 }
 
 RobotControlResult control_test_ready(ControlTestRig *rig)
 {
     RobotControlResult result = robot_control_set_ready(&rig->control);
-    observe(rig);
+    control_test_observe(rig);
     return result;
 }
 
@@ -143,7 +143,7 @@ RobotControlResult control_test_cycle(ControlTestRig *rig, const ControlTestBatc
         result = ROBOT_CONTROL_REJECTED_INVALID;
     }
 
-    observe(rig);
+    control_test_observe(rig);
     return result;
 }
 
@@ -164,23 +164,23 @@ void control_test_seed_drive(ControlTestRig *rig, int16_t left, int16_t right)
     rig->control.outputs = pair;
     rig->control.reason = ROBOT_FAULT_NONE;
     rig->control.lease_accepted_ms = rig->hardware.hw.tick_ms;
-    observe(rig);
+    control_test_observe(rig);
 }
 
 void control_test_tick(ControlTestRig *rig, uint32_t now_ms)
 {
     robot_control_tick(&rig->control, now_ms);
-    observe(rig);
+    control_test_observe(rig);
 }
 
 void control_test_link_loss(ControlTestRig *rig)
 {
     robot_control_link_event(&rig->control, ROBOT_LINK_EVENT_LOSS);
-    observe(rig);
+    control_test_observe(rig);
 }
 
 void control_test_link_reconnect(ControlTestRig *rig)
 {
     robot_control_link_event(&rig->control, ROBOT_LINK_EVENT_RECONNECT);
-    observe(rig);
+    control_test_observe(rig);
 }

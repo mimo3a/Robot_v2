@@ -43,6 +43,11 @@ RobotControlResult control_test_cycle(ControlTestRig *rig,
 /* Fixture-only DRIVE setup; must never be linked into a firmware target. */
 void control_test_seed_drive(ControlTestRig *rig, int16_t left, int16_t right);
 
+/* Copy what the fake hardware saw into the rig: drive_apply_count, hw,
+ * fatal_latched. Call it after any real control function (also used by the
+ * T030 session adapter). */
+void control_test_observe(ControlTestRig *rig);
+
 /* T020 helpers: invoke real control functions and observe. */
 void control_test_tick(ControlTestRig *rig, uint32_t now_ms);
 void control_test_link_loss(ControlTestRig *rig);

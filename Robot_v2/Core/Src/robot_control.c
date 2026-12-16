@@ -85,6 +85,94 @@ RobotControlResult robot_control_stop(RobotControl *control)
     return ROBOT_CONTROL_ACCEPTED;
 }
 
+/* True when one wheel demand is inside -100..100. */
+static bool percent_in_range(int16_t percent)
+{
+    if (percent < ROBOT_DEMAND_MIN_PERCENT) {
+        return false;
+    }
+    if (percent > ROBOT_DEMAND_MAX_PERCENT) {
+        return false;
+    }
+    return true;
+}
+
+/* Output for one wheel: plus is forward, minus is reverse, zero is off. */
+static RobotActuatorState wheel_for_percent(int16_t percent)
+{
+    RobotActuatorState wheel = {0};
+
+    wheel.demand_percent = percent;
+    if (percent > 0) {
+        wheel.mode = ROBOT_MOTOR_FORWARD;
+        wheel.enable_requested = true;
+    } else if (percent < 0) {
+        wheel.mode = ROBOT_MOTOR_REVERSE;
+        wheel.enable_requested = true;
+    } else {
+        wheel.mode = ROBOT_MOTOR_DISABLED;
+        wheel.enable_requested = false;
+    }
+    return wheel;
+}
+
+RobotControlResult robot_control_move(RobotControl *control, RobotDriveDemand demand,
+                                      uint32_t now_ms)
+{
+    RobotActuatorPair pair = {0};
+    RobotHwResult result;
+    bool both_zero;
+
+    if (control == 0) {
+        return ROBOT_CONTROL_REJECTED_INVALID;
+    }
+
+    /* A fatal fault wins over every command. */
+    if (robot_hw_fault_latched()) {
+        fault_state(control, ROBOT_FAULT_CPU_FAULT);
+        return ROBOT_CONTROL_REJECTED_FAULT;
+    }
+    if (control->state == ROBOT_CONTROL_FAULT_DISABLED) {
+        return ROBOT_CONTROL_REJECTED_FAULT;
+    }
+    if (control->state == ROBOT_CONTROL_INIT_DISABLED) {
+        return ROBOT_CONTROL_REJECTED_NOT_READY;
+    }
+
+    /* The parser already checked the range. Control checks it again, because
+     * a wrong value here would reach the motors. One bad wheel refuses both. */
+    if (!percent_in_range(demand.left_percent)) {
+        return ROBOT_CONTROL_REJECTED_INVALID;
+    }
+    if (!percent_in_range(demand.right_percent)) {
+        return ROBOT_CONTROL_REJECTED_INVALID;
+    }
+
+    pair.wheel[ROBOT_WHEEL_LEFT] = wheel_for_percent(demand.left_percent);
+    pair.wheel[ROBOT_WHEEL_RIGHT] = wheel_for_percent(demand.right_percent);
+
+    /* Both wheels go to the hardware in one call. */
+    result = robot_hw_apply_pair(&pair);
+    if (result != ROBOT_HW_OK) {
+        return hardware_failure(control, result);
+    }
+
+    /* Publish the new state only after the hardware write worked. */
+    control->outputs = pair;
+    control->reason = ROBOT_FAULT_NONE;
+
+    both_zero = (demand.left_percent == 0) && (demand.right_percent == 0);
+    if (both_zero) {
+        /* MOVE 0 0 turns both wheels off. Nothing runs, so no lease is needed. */
+        control->state = ROBOT_CONTROL_READY_DISABLED;
+    } else {
+        /* The 500 ms lease starts now, at the accepting control cycle. */
+        control->state = ROBOT_CONTROL_DRIVE;
+        control->lease_accepted_ms = now_ms;
+    }
+    return ROBOT_CONTROL_ACCEPTED;
+}
+
 void robot_control_copy_state(const RobotControl *control, RobotControl *snapshot)
 {
     *snapshot = *control;

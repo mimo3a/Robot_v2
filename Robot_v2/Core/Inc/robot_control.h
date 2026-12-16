@@ -75,6 +75,26 @@ RobotControlResult robot_control_set_ready(RobotControl *control);
  */
 RobotControlResult robot_control_stop(RobotControl *control);
 
+/* Owner-only semantic MOVE (T030). Call it only after the session code
+ * (robot_session.c) has checked boot ID, session, sequence number and ticket.
+ * It is not a raw transport/ISR command endpoint.
+ *
+ * Sets both wheels together, or nothing:
+ *   - rejects when the fatal latch is set or the state is FAULT_DISABLED;
+ *   - rejects before readiness (INIT_DISABLED);
+ *   - rejects the whole pair when one value is outside -100..100;
+ *   - otherwise writes both wheels to the hardware in one call.
+ * Each zero wheel is DISABLED (not braking). When both wheels are zero the
+ * state becomes READY_DISABLED and no lease runs. Otherwise the state becomes
+ * DRIVE and the 500 ms lease starts at now_ms (the accepting control cycle).
+ * Allowed from READY_DISABLED, LINK_DISABLED, BRAKE and DRIVE, so a fresh MOVE
+ * is the normal way to leave BRAKE.
+ * A hardware failure returns an error with FAULT_DISABLED state and all
+ * outputs off. Only ROBOT_CONTROL_ACCEPTED may be answered with an ACK.
+ */
+RobotControlResult robot_control_move(RobotControl *control, RobotDriveDemand demand,
+                                      uint32_t now_ms);
+
 /* Coherent owner-side value copy; transport consumes a separately synchronized
  * copy, never this mutable context. Output is requested electrical state,
  * not proof that hardware timing, braking or wheel motion were measured.

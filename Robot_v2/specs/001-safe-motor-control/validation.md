@@ -39,7 +39,7 @@ are attributed separately. Current task checkbox state is authoritative.
 | T027 | COMPLETE (test-first, 2026-12-14): 13 link framing tests, intentional RED until T029 | Host suite 87 PASS + 13 RED. Tests checked against a throwaway reference parser (13/13 PASS) and 8 deliberate parser bugs (each caught). See section T027 |
 | T028 | COMPLETE (2026-12-15): USART2 interrupt and RNG set by the owner in CubeMX; byte queues and HAL board port written; not started in firmware yet | CubeIDE build OK (owner), normal/G0/fi images PASS, host 95 PASS + 13 intentional RED (T027). No board test of UART yet. See section T028 |
 | T029 | COMPLETE (2026-12-15): frame parser, CRC, boot ID from RNG | Host 109/109 PASS (13 T027 link_framing now GREEN); normal/G0/fi PASS. Parser not yet fed by the UART; boot ID made at start but not yet checked on the board. See section T029 |
-| T030 | OPEN | Next: makes the T031 tests green |
+| T030 | COMPLETE (2026-12-16): sessions, tickets, MOVE/STOP commit in robot_session.c + robot_control_move | Host 146/146 PASS (all 37 session/move cases green, 3 added in T030); ARM normal/g0/fi PASS with -Werror. Not yet called from main.c (T033). See section T030 |
 | T031 | COMPLETE (2026-12-15): session and MOVE/STOP tests written first (RED until T030) | Host 109 PASS + 34 intentional RED (21 link_session, 13 control_move); /W4 /WX clean. Tests not yet run against any implementation. See section T031 |
 | T032–T049 | OPEN | No completion inferred |
 
@@ -1167,6 +1167,81 @@ Limit: the tests are compiled but have never run against a real implementation, 
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
 
+## T030: sessions, tickets and MOVE/STOP commit 2026-12-16
+
+Code (portable, no HAL):
+- Core/Src/robot_control.c: new robot_control_move(control, demand, now_ms). Checks fatal
+  latch, FAULT_DISABLED, INIT_DISABLED, both wheels -100..100 (one bad wheel refuses
+  both), writes both wheels in one robot_hw_apply_pair call, and only then publishes the
+  new state. Both zero -> READY_DISABLED, no lease. Otherwise DRIVE with lease from now_ms
+  (the accepting cycle). Allowed from READY_DISABLED, LINK_DISABLED, BRAKE, DRIVE.
+- Core/Inc/robot_session.h, Core/Src/robot_session.c (new): session state owned by the
+  control task, the inbox between communication side and control, and one cycle function.
+  tasks.md names robot_control.c for this work; it is a separate file so that
+  robot_control.c stays short. It is still control-owned: only the control task calls
+  robot_session_cycle(), and only it calls robot_control_stop()/robot_control_move().
+
+How one cycle works (robot_session_cycle):
+1. Tickets older than 100 ms are thrown away (every cycle, so they cannot come back after
+   the millisecond clock wraps).
+2. STOP frames waiting at the start of the cycle (own 4 places). A valid STOP: brake,
+   movement ticket cancelled, sequence taken, ACK; every MOVE of this cycle is refused.
+   A wrong STOP changes nothing.
+3. Link loss reports and STOP overflow: end the session; DRIVE -> LINK_DISABLED, BRAKE stays.
+4. robot_control_tick: fatal check and 500 ms lease. Lease end also ends the session
+   (data-model.md, state table).
+5. Normal frames waiting at the start of the cycle (4 places): HELLO -> OFFER,
+   OPEN -> OPENED, TICKET -> GRANT, MOVE -> ACK.
+Every frame is checked completely before anything changes. Checks: frame waited
+<= 100 ms; boot ID; open session and session number; sequence > last accepted (so 0 is
+refused, gaps allowed); ticket valid, equal and <= 100 ms old. Only after
+robot_control_move/stop returned ACCEPTED: ticket used up, sequence taken, ACK made.
+
+Counters: session and ticket numbers start at 1 and only go up. At the largest uint64
+value no more sessions/tickets are given (restart needed). An accepted sequence equal to
+the largest uint64 value ends the session. One ticket counter is shared by open tickets
+and movement tickets, so no number is ever given twice in one start.
+
+Decisions taken here (contract is short; owner may change them):
+- STOP has 4 own places. A 5th STOP before a cycle cannot be stored; it is counted, and the
+  next cycle ends the session and turns DRIVE off (BRAKE stays). Reason: we cannot know
+  whether the lost STOP was valid, so we take the safe side, like the RX overflow rule.
+- The 100 ms frame age applies to all frames, STOP included. With the 10 ms cycle and the
+  watchdog (54-150 ms) a 100 ms delay means the control task was stuck anyway.
+- After a valid STOP, every MOVE of the same cycle is refused, even one with a ticket from
+  a TICKET handled later in that cycle. (Ticket numbers go up by one, so they can be guessed.)
+- ERR replies are not sent yet (optional in the contract). Refused frames get no reply.
+- Replies are values (RobotSessionReply). Turning them into text lines is T033.
+
+Test changes in T030 (only added, no T031 case changed):
+- test_control_move.c: stop_wins_over_guessed_ticket (STOP, TICKET, MOVE with guessed
+  ticket in one cycle -> MOVE refused).
+- test_link_sessions.c: lease_end_closes_session, stop_overflow_ends_drive.
+- support/session_test_adapter.c (new real adapter, now the CMake default);
+  support/control_test_adapter.c/.h: observe() made public as control_test_observe().
+Why: a check that deliberately broke each rule one at a time showed three rules that no
+test caught (STOP priority over a MOVE with a guessed ticket, session end at lease end,
+STOP overflow). Each new test fails when its rule is broken. The other broken rules
+(ticket lifetime 100/101 ms, sequence must grow, STOP cancels ticket, link loss ends
+session, OPEN peer check, ticket used once) were each caught by existing T031 tests.
+
+Results:
+- Host: 146/146 PASS (/W4 /WX), including 23 link_session and 14 control_move cases.
+- ARM: normal 3c11f9a07831..., g0 a0907afc60f8..., fi 53ca568a6d68... all PASS;
+  robot_session.c compiled with -Wextra -Werror. Image sizes unchanged because main.c
+  does not call the new code yet.
+- Stack (-fstack-usage): robot_session_cycle 176 B, each handler <= 48 B. The caller's
+  reply array (8 replies, about 830 B) must also fit: T033 should keep it static or give
+  the control task enough stack.
+
+Limits / open for T033:
+- Not connected to the firmware: main.c still uses its old loop; no frame reaches
+  robot_session_cycle on the board yet.
+- The inbox is safe only when push and cycle never run at the same time. T033 must
+  guarantee this (same task, or one short critical section around both).
+- uint64 overflow paths (session, ticket, sequence at the largest value) are written but
+  not tested (would need a way to set the counters in tests).
+
 ## T029: frame parser, CRC and boot ID 2026-12-15
 
 Code (portable, Core/Src/robot_link.c, no HAL):
@@ -1652,5 +1727,5 @@ Checks:
 - ARM images after the second pass: normal 37bbf42d4496..., g0 a67499d5943b...,
   fi 6b47f97f6bae... - all PASS. Normal image: text 36800 B, bss 24896 B.
 - Host tests: 109/109 PASS (the 34 T031 tests stay RED until T030, as planned).
-- Not yet checked on the board: LD4 blinks and no watchdog reset after flashing
-  (motor power disconnected).
+- Board (owner, 2026-12-16, commit 7326067, motor power disconnected): LD4 blinks after
+  flashing, so the motor task loop runs. A missing watchdog reset was not checked separately.

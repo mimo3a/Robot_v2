@@ -74,11 +74,13 @@ add_executable(link_buffer_tests test_link_buffers.c ../Core/Src/robot_link.c)
 target_include_directories(link_buffer_tests PRIVATE ../Core/Inc)
 
 # Bench link sessions, tickets and MOVE/STOP effects (T031 tests, T030 code).
-# Until T030 adds the real adapter, the default is the RED placeholder, so
-# these tests fail on purpose.
+# The default adapter calls the real code in robot_session.c and
+# robot_control.c. The historical RED placeholder
+# (support/session_test_adapter_missing.c) can still be selected with this
+# cache variable to reproduce the test-first stage.
 set(ROBOT_SESSION_TEST_ADAPTER
-    "${CMAKE_CURRENT_SOURCE_DIR}/support/session_test_adapter_missing.c"
-    CACHE FILEPATH "Adapter to the real session code (missing until T030)")
+    "${CMAKE_CURRENT_SOURCE_DIR}/support/session_test_adapter.c"
+    CACHE FILEPATH "Adapter to the real session code")
 foreach(target link_session_tests control_move_tests)
     if(target STREQUAL "link_session_tests")
         set(test_source test_link_sessions.c)
@@ -88,7 +90,8 @@ foreach(target link_session_tests control_move_tests)
     add_executable(${target} ${test_source} support/session_test_steps.c
         "${ROBOT_SESSION_TEST_ADAPTER}" "${ROBOT_CONTROL_TEST_ADAPTER}"
         support/hardware_test_adapter.c ../Core/Src/robot_hardware.c
-        ../Core/Src/robot_control.c ../Core/Src/robot_link.c)
+        ../Core/Src/robot_control.c ../Core/Src/robot_link.c
+        ../Core/Src/robot_session.c)
     target_include_directories(${target} PRIVATE support ../Core/Inc)
     target_link_libraries(${target} PRIVATE fake_robot_hw)
 endforeach()
@@ -173,7 +176,8 @@ foreach(case handshake rng_failure_keeps_link_closed open_needs_boot_and_peer
              new_session_ends_old old_boot_refused ticket_used_once ticket_lifetime
              new_grant_replaces_old unseen_ticket_refused delayed_move_refused
              stop_cancels_tickets sequence_goes_up refused_move_changes_nothing
-             only_accepted_move_extends_lease new_session_stops_drive
+             only_accepted_move_extends_lease lease_end_closes_session
+             stop_overflow_ends_drive new_session_stops_drive
              new_session_keeps_brake link_loss_needs_new_session
              frame_split_across_cycles)
     add_test(NAME session_${case} COMMAND link_session_tests ${case})
@@ -183,7 +187,8 @@ endforeach()
 foreach(case full_range_pairs both_zero_disables lease_starts_at_commit
              out_of_range_refused_whole hardware_failure_no_ack fatal_before_commit
              fatal_while_queued stop_brakes stop_needs_new_sequence
-             stop_wins_in_same_cycle bad_stop_does_not_block_move
+             stop_wins_in_same_cycle stop_wins_over_guessed_ticket
+             bad_stop_does_not_block_move
              stop_taken_when_queue_full only_fresh_move_leaves_brake)
     add_test(NAME move_${case} COMMAND control_move_tests ${case})
     set_tests_properties(move_${case} PROPERTIES LABELS "control_move")
