@@ -43,7 +43,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T031 | COMPLETE (2026-12-15): session and MOVE/STOP tests written first (RED until T030) | Host 109 PASS + 34 intentional RED (21 link_session, 13 control_move); /W4 /WX clean. Tests not yet run against any implementation. See section T031 |
 | T032 | COMPLETE (2026-12-16, software only): direction/duty adapter, period check, same-direction duty change keeps EN high (owner decision) | Host 160/160 PASS; ARM normal/g0/fi PASS. Physical skew (D-SKEW) and real output traces not measured. See section T032 |
 | T033 | COMPLETE (2026-12-16, software only): bench link wired into motorTask (robot_link_service.c); blocking status text removed; motorTask stack 2048 B | Host 169/169 PASS; ARM normal/g0/fi PASS. Nothing flashed; no UART traffic, STOP latency or lease measured on the board (T035). See section T033 |
-| T034–T049 | OPEN | No completion inferred |
+| T034 | COMPLETE (2026-12-16, software only): Tools/motor_bench.py (status/open/move/stop/self-test), requirements.txt, link simulator Tests/link_sim.c | Host 170/170 PASS (13 Python tests, 2 of them against the real firmware link code in link_sim). Not run against a real board or COM port (T035). See section T034 |
+| T035–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1168,6 +1169,46 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T034: bench tool on the PC 2026-12-16
+
+Tools/motor_bench.py (Python 3, pyserial only for a real port; Tools/requirements.txt).
+Commands: status (listen only, never sends, so it never takes a session), open, move
+(--left/--right -100..100, --duration-ms 1..10000, MOVE every 100 ms, always ends with STOP,
+also after Ctrl+C or an error), stop (--observe-ms), self-test (refused without
+--no-motor-power; sends only MOVE 0 0). Arguments are checked before the port is opened.
+Safety rules: only the newest command is sent; the tool waits for the ACK of one MOVE
+(at most 100 ms) before the next, so MOVE frames never pile up. Each MOVE/STOP takes a new,
+higher sequence number, also when no ACK came. After 3 MOVE frames in a row without ACK the
+tool gives up and sends STOP. Late ACKs of older numbers are printed and ignored. After STOP
+the tool prints that the wheels stay braked and that an ACK does not prove standstill.
+Received lines are checked like the firmware does (LF, optional CR, *CRC 8 uppercase hex,
+ASCII, single spaces, at most 256 bytes); longer lines are thrown away up to their LF.
+self-test (8 checks): open session; wrong CRC gets no ACK; MOVE 0 0 -> READY_DISABLED;
+repeated sequence refused; wrong boot ID refused; STOP -> BRAKE; MOVE older than STOP
+refused; new OPEN gives a higher session.
+
+Tests/link_sim.c: a PC program built from the real firmware link code
+(robot_link_service.c, robot_session.c, robot_link.c, robot_control.c, robot_hardware.c)
+with the fake UART board and fake motor hardware. One input line = one 10 ms cycle, so time
+does not run in real time and the lease is not checked there. The tool reaches it with
+--sim PATH. Fake UART board: the receive buffer restarts at the front when it is empty, so a
+long simulator run never fills it.
+
+Tests: Tools/test_motor_bench.py, CTest bench_tool_tests (label bench_tool; CTest passes the
+simulator path in ROBOT_LINK_SIM). 11 unit tests with a small fake board in Python (CRC check
+value CBF43926, frame round trip, CR LF, bad frames, line reader, open, 10 Hz MOVE + final STOP
+with rising numbers, giving up after 3 missed ACKs, status sends nothing, bad arguments
+refused before the port opens) + 2 tests against link_sim (self-test 8/8 PASS; MOVE 30 -30 ->
+DRIVE, MOVE 0 0 -> READY_DISABLED, STOP -> BRAKE). Deliberately broken tool code was caught:
+no final STOP (2 tests), sequence number reused (3), no give-up after missed ACKs (1), CRC not
+checked (1), status sends HELLO (1), move range not checked (1).
+Results: host 170/170 PASS. Manual run against link_sim: self-test 8 of 8 PASS; move 10/0 for
+250 ms gave 3 MOVE ACK DRIVE then STOP ACK BRAKE.
+
+Not done (T035, board, motor power off): run against the real board through a USB-UART
+adapter (3.3 V, TX -> PA3, RX <- PA2, common ground); real timing of ACKs; status shows no
+frames yet because the firmware sends no telemetry (T036-T038).
 
 ## T033: bench link in the firmware 2026-12-16
 

@@ -35,6 +35,13 @@ void fake_link_board_receive_text(const char *text, uint32_t tick_ms)
 {
     size_t length = strlen(text);
 
+    /* All earlier bytes were read: start again at the front of the buffer,
+     * so a long simulator run never fills it up. */
+    if (rx_read == rx_written) {
+        rx_read = 0u;
+        rx_written = 0u;
+    }
+
     for (size_t i = 0u; i < length; ++i) {
         if (rx_written >= FAKE_RX_BYTES) {
             return; /* tests never send this much */

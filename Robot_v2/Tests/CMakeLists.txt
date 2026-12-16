@@ -53,6 +53,14 @@ add_executable(link_service_tests test_link_service.c support/fake_link_board.c
 target_include_directories(link_service_tests PRIVATE support ../Core/Inc)
 target_link_libraries(link_service_tests PRIVATE fake_robot_hw)
 
+# Link simulator (T034): real link code on the PC for the bench tool tests.
+add_executable(link_sim link_sim.c support/fake_link_board.c
+    "${ROBOT_CONTROL_TEST_ADAPTER}" support/hardware_test_adapter.c
+    ../Core/Src/robot_hardware.c ../Core/Src/robot_control.c ../Core/Src/robot_link.c
+    ../Core/Src/robot_session.c ../Core/Src/robot_link_service.c)
+target_include_directories(link_sim PRIVATE support ../Core/Inc)
+target_link_libraries(link_sim PRIVATE fake_robot_hw)
+
 # Driving outputs: percent -> direction and duty (T032).
 add_executable(hw_drive_tests test_hw_drive.c "${ROBOT_HARDWARE_TEST_ADAPTER}"
     ../Core/Src/robot_hardware.c)
@@ -111,7 +119,7 @@ foreach(target link_session_tests control_move_tests)
     target_link_libraries(${target} PRIVATE fake_robot_hw)
 endforeach()
 
-foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests link_service_tests g0_probe_tests
+foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests link_service_tests link_sim g0_probe_tests
                fault_injection_tests link_framing_tests link_buffer_tests
                link_session_tests control_move_tests)
     if(MSVC)
@@ -226,3 +234,14 @@ foreach(case hello_gets_offer open_move_stop bad_crc_ignored frame_over_two_cycl
     add_test(NAME service_${case} COMMAND link_service_tests ${case})
     set_tests_properties(service_${case} PROPERTIES LABELS "link_service")
 endforeach()
+
+# Bench tool tests (T034), in Python. They also talk to link_sim.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME bench_tool_tests
+             COMMAND "${Python3_EXECUTABLE}" -I
+                     "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/test_motor_bench.py")
+    set_tests_properties(bench_tool_tests PROPERTIES
+        LABELS "bench_tool"
+        ENVIRONMENT "ROBOT_LINK_SIM=$<TARGET_FILE:link_sim>")
+endif()

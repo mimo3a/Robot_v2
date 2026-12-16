@@ -1,0 +1,3 @@
+# Bench tool (motor_bench.py) needs only pyserial for the real COM port.
+# The tests (test_motor_bench.py) run without it.
+pyserial>=3.5

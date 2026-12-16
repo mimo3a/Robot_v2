@@ -66,12 +66,16 @@ continuity is currently invalid. Right sign remains -1; left +1 is provisional.
 Do not enable evidence flags without the corresponding physical verification.
 
 Connect UART adapter TX -> PA3, RX <- PA2, common ground with verified 3.3 V levels. Use
-[link contract](contracts/motor-link.md) for framing/handshake/sequence rules. Planned CLI:
+[link contract](contracts/motor-link.md) for framing/handshake/sequence rules. Bench tool (T034):
 
 ```powershell
+python -m pip install -r Robot_v2/Tools/requirements.txt
 python Robot_v2/Tools/motor_bench.py --port COM7 status
 python Robot_v2/Tools/motor_bench.py --port COM7 self-test --no-motor-power
 ```
+
+Without a board, `--sim <path of link_sim.exe>` (built by the host tests, target link_sim)
+replaces `--port COM7` and runs the real firmware link code on the PC.
 
 COM7 is an example; select the actual adapter. status never sends MOVE or STOP. self-test
 runs in a deliberate exclusive session and tests protocol/fault injection with motor power
@@ -90,7 +94,7 @@ validation remain useful. This is a physical test prerequisite, not a request to
 
 ## 4. Motor and timing acceptance
 
-Planned explicit-duration bench commands (implement options exactly or update this guide):
+Explicit-duration bench commands (implemented in T034):
 
 ```powershell
 python Robot_v2/Tools/motor_bench.py --port COM7 move --left 10 --right 0 --duration-ms 1000
