@@ -1206,6 +1206,26 @@ checked (1), status sends HELLO (1), move range not checked (1).
 Results: host 170/170 PASS. Manual run against link_sim: self-test 8 of 8 PASS; move 10/0 for
 250 ms gave 3 MOVE ACK DRIVE then STOP ACK BRAKE.
 
+First board try 2026-12-17 (owner, COM3 = CP2102 adapter): self-test FAIL, no OFFER.
+Cause found by reading the board over ST-LINK without halting it: the board ran the
+Fault Inject test image (flash equal to Tests/build/g0-pair-probe/fi except 8 bytes), which
+is built on the G0 probe image and keeps the link closed on purpose. USART2 had received
+'V' (0x56) with overrun set and RX interrupt off, so the wiring PA3 <- adapter TX works.
+Fix: flash the normal image (CubeIDE launch "Robot_v2 Debug"). The tool's no-OFFER message
+now names this cause first.
+Second board try 2026-12-17 (owner, motor power off, COM3 = CP2102 adapter, wiring
+adapter TX -> PA3, RX <- PA2): normal image flashed with the CubeIDE launch "Robot_v2 Debug".
+Board flash read back over ST-LINK without halting: equal to Debug/Robot_v2.elf (built
+2026-12-17 19:18, objcopy SHA256 c1f6a9d4637d...) except 8 bytes at 0x08000188..0x0800018F,
+the unused gap between the vector table and .text (0x00 in the file, 0xFF in erased flash).
+`motor_bench.py --port COM3 self-test --no-motor-power`: 8 of 8 PASS (HELLO/OFFER/OPEN/OPENED;
+wrong CRC no ACK; MOVE 0 0 -> READY_DISABLED; repeated sequence no ACK; wrong boot ID no ACK;
+STOP -> BRAKE; MOVE older than STOP no ACK; new OPEN gives higher session). This is the first
+real UART round trip with the firmware link. It shows protocol behaviour only: no speed above
+0 was sent, and nothing was measured on pins or with a scope.
+Still open for T035: MOVE with speed above 0 and EN/PWM checked on pins (motor power off),
+STOP -> BRAKE start <=100 ms and lease end -> EN low <=600 ms measured with a logic analyser
+or scope, bursts and real UART errors, motorTask stack high-water mark.
 Not done (T035, board, motor power off): run against the real board through a USB-UART
 adapter (3.3 V, TX -> PA3, RX <- PA2, common ground); real timing of ACKs; status shows no
 frames yet because the firmware sends no telemetry (T036-T038).

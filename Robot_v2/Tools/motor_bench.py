@@ -304,9 +304,11 @@ class BenchLink:
 
         offer = self.wait_for(is_offer, REPLY_TIMEOUT_S)
         if offer is None:
-            raise BenchError("no OFFER from the board. Check: board powered and running, "
-                             "TX/RX not swapped, common ground, right port, link not closed "
-                             "(RNG failure)")
+            raise BenchError("no OFFER from the board. Check: normal firmware flashed "
+                             "(the G0 Probe and Fault Inject test images keep the link "
+                             "closed on purpose; use the 'Robot_v2 Debug' launch), board "
+                             "powered and running, TX/RX not swapped, common ground, "
+                             "right port, RNG (random number generator) working")
         boot_id = offer[2]
         open_ticket = offer[4]
         if not is_upper_hex_id(boot_id) or not open_ticket.isdigit():
