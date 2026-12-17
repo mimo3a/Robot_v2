@@ -152,9 +152,10 @@ class ToolBehaviour(unittest.TestCase):
         board = FakeBoard()
         board.to_tool = motor_bench.make_frame("V1 STATE 1 2 3")
         link = quiet_link(board)
-        frames = motor_bench.run_status(link, 50)
+        code = motor_bench.run_status(link, 50)
         self.assertEqual(board.written, [])
-        self.assertEqual(frames, 1)
+        # A STATE line with wrong fields is no telemetry set.
+        self.assertEqual(code, 1)
 
     def test_bad_arguments_refused_before_port_opens(self):
         # The port name is not real: these must fail before any open.
@@ -307,6 +308,221 @@ class LinkCheck(unittest.TestCase):
         self.assertEqual(motor_bench.main(["--port", "NO_PORT", "link-check"]), 2)
 
 
+# ---------------------------------------------------------------------------
+# T039: passive status and telemetry display
+# ---------------------------------------------------------------------------
+
+def state_line(snap, state="READY_DISABLED", boot=BOOT):
+    return f"V1 STATE {boot} {snap} 0 {state} NONE 0 0 DISABLED DISABLED 0 4294967295"
+
+
+def enc_line(snap, side, raw=0, delta=0, position=0, age=0, capture=1, continuity=1,
+             reason="OK", boot=BOOT):
+    return (f"V1 ENC {boot} {snap} {side} {raw} {delta} {position} {age} "
+            f"{capture} {continuity} {reason}")
+
+
+def good_set(snap, boot=BOOT):
+    """The three lines of one complete, healthy snapshot."""
+    return [state_line(snap, boot=boot), enc_line(snap, "L", boot=boot),
+            enc_line(snap, "R", boot=boot)]
+
+
+class TimedPort:
+    """A port that hands out lines at given pretend times. Never answers.
+    It also records anything written to it (status must write nothing)."""
+
+    def __init__(self, fake_clock, timed_lines):
+        self.clock = fake_clock
+        self.timed_lines = list(timed_lines)   # list of (time in seconds from start, body)
+        self.start = fake_clock.now
+        self.written = []
+
+    def write(self, data):
+        self.written.append(data)
+
+    def read(self, size):
+        data = b""
+        while self.timed_lines:
+            at_s, body = self.timed_lines[0]
+            if self.start + at_s > self.clock.now:
+                break
+            data += motor_bench.make_frame(body)
+            self.timed_lines.pop(0)
+        return data
+
+
+def sets_every_100_ms(first_snap, count, start_s=0.05):
+    """count complete sets, one every 100 ms."""
+    timed = []
+    for index in range(count):
+        for body in good_set(first_snap + index):
+            timed.append((start_s + 0.1 * index, body))
+    return timed
+
+
+def watch(timed_lines, duration_s):
+    """Run status on the timed lines. Returns (exit code, printed lines, port)."""
+    fake_clock = FakeClock()
+    port = TimedPort(fake_clock, timed_lines)
+    printed = []
+    link = motor_bench.BenchLink(port, clock=fake_clock.clock, sleep=fake_clock.sleep,
+                                 log=printed.append)
+    code = motor_bench.run_status(link, int(duration_s * 1000))
+    return code, printed, port
+
+
+def lines_with(printed, text):
+    return [line for line in printed if text in line]
+
+
+class PassiveStatus(unittest.TestCase):
+
+    def test_ten_sets_per_second_are_shown_and_nothing_is_sent(self):
+        code, printed, port = watch(sets_every_100_ms(200, 10), 1.0)
+        self.assertEqual(code, 0)
+        self.assertEqual(port.written, [])
+        self.assertEqual(len(lines_with(printed, "snap 2")), 10)
+        self.assertEqual(lines_with(printed, "STATUS UNAVAILABLE"), [])
+
+    def test_lines_of_different_snapshots_are_never_joined(self):
+        monitor = motor_bench.TelemetryMonitor(0.0)
+        fields = [motor_bench.parse_frame(motor_bench.make_frame(body)) for body in
+                  [state_line(1), enc_line(1, "L"), enc_line(2, "R")]]
+        results = [monitor.add(one, 0.01) for one in fields]
+        self.assertEqual(results, [None, None, None])
+        self.assertEqual(monitor.complete_sets, 0)
+        self.assertEqual(monitor.incomplete_sets, 1)
+
+    def test_same_snapshot_id_after_restart_is_not_joined(self):
+        other_boot = "FEDCBA9876543210FEDCBA9876543210"
+        monitor = motor_bench.TelemetryMonitor(0.0)
+        bodies = [state_line(7), enc_line(7, "L"), enc_line(7, "R", boot=other_boot)]
+        for body in bodies:
+            self.assertIsNone(monitor.add(motor_bench.parse_frame(motor_bench.make_frame(body)), 0.0))
+        self.assertEqual(monitor.complete_sets, 0)
+
+    def test_set_with_a_missing_line_is_thrown_away(self):
+        timed = sets_every_100_ms(10, 3)
+        del timed[4]   # ENC L of the second set
+        code, printed, _ = watch(timed, 0.3)
+        self.assertEqual(len(lines_with(printed, "snap 1")), 2)
+        self.assertEqual(lines_with(printed, "snap 11"), [])
+        self.assertEqual(len(lines_with(printed, "thrown away (incomplete): 1")), 1)
+        self.assertEqual(len(lines_with(printed, "Missing snapshot IDs: 1")), 1)
+
+    def test_no_complete_set_for_200_ms_makes_status_unavailable(self):
+        # Sets at 0.05 and 0.15 s, then a gap, then again 0.6 ... 0.9 s.
+        timed = sets_every_100_ms(0, 2) + sets_every_100_ms(2, 4, start_s=0.6)
+        code, printed, _ = watch(timed, 1.0)
+        self.assertEqual(code, 1)
+        # Only once for the one outage, and it ends with the next set.
+        self.assertEqual(len(lines_with(printed, "STATUS UNAVAILABLE")), 1)
+        self.assertEqual(len(lines_with(printed, "Status available again")), 1)
+
+    def test_150_ms_without_set_is_still_available(self):
+        timed = sets_every_100_ms(0, 1) + sets_every_100_ms(1, 5, start_s=0.2)
+        code, printed, _ = watch(timed, 0.6)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines_with(printed, "STATUS UNAVAILABLE"), [])
+
+    def test_silence_from_the_start_is_unavailable(self):
+        code, printed, _ = watch([], 0.5)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines_with(printed, "STATUS UNAVAILABLE")), 1)
+
+    def test_print_every_shows_fewer_sets(self):
+        fake_clock = FakeClock()
+        port = TimedPort(fake_clock, sets_every_100_ms(0, 10))
+        printed = []
+        link = motor_bench.BenchLink(port, clock=fake_clock.clock, sleep=fake_clock.sleep,
+                                     log=printed.append)
+        self.assertEqual(motor_bench.run_status(link, 1000, print_every=5), 0)
+        self.assertEqual(len(lines_with(printed, "  snap ")), 2)
+
+    def test_bad_print_every_refused(self):
+        self.assertEqual(motor_bench.main(["--port", "NO_PORT", "status", "--print-every", "0"]), 2)
+
+
+def parsed_encoder(**values):
+    body = enc_line(1, **values)
+    return motor_bench.parse_encoder_line(motor_bench.parse_frame(motor_bench.make_frame(body)))
+
+
+class EncoderDisplay(unittest.TestCase):
+
+    def test_good_right_wheel_shows_counts_and_measured_scale(self):
+        text = motor_bench.describe_wheel(parsed_encoder(side="R", delta=-5, position=-2640))
+        self.assertIn("OK", text)
+        self.assertIn("delta -5", text)
+        self.assertIn("position -2640 counts", text)
+        self.assertIn("~-2.00 rev", text)
+
+    def test_good_left_wheel_has_no_scale(self):
+        text = motor_bench.describe_wheel(parsed_encoder(side="L", delta=5, position=1320))
+        self.assertIn("position 1320 counts", text)
+        self.assertIn("rev unknown", text)
+        self.assertNotIn("1.00 rev", text)
+
+    def test_invalid_capture_is_not_zero_movement(self):
+        text = motor_bench.describe_wheel(parsed_encoder(
+            side="L", age=4294967295, capture=0, continuity=0, reason="UNVERIFIED_HARDWARE"))
+        self.assertIn("NO_SAMPLE (UNVERIFIED_HARDWARE)", text)
+        self.assertIn("no sample yet", text)
+        self.assertIn("movement unknown", text)
+        self.assertNotIn("delta", text)
+
+    def test_capture_invalid_with_age(self):
+        text = motor_bench.describe_wheel(parsed_encoder(side="R", age=20, capture=0,
+                                                         reason="CAPTURE_FAILURE"))
+        self.assertIn("CAPTURE_INVALID", text)
+        self.assertIn("movement unknown", text)
+
+    def test_stale_sample_is_not_zero_movement(self):
+        text = motor_bench.describe_wheel(parsed_encoder(side="R", age=101))
+        self.assertIn("STALE", text)
+        self.assertIn("age 101 ms", text)
+        self.assertIn("movement unknown", text)
+
+    def test_100_ms_old_sample_is_still_fresh(self):
+        self.assertEqual(motor_bench.wheel_quality(parsed_encoder(side="R", age=100)), "OK")
+
+    def test_broken_continuity_is_not_movement(self):
+        # As on the board today: right capture works, rate bound not verified.
+        text = motor_bench.describe_wheel(parsed_encoder(side="R", continuity=0,
+                                                         reason="RATE_BOUND"))
+        self.assertIn("CONTINUITY_INVALID (RATE_BOUND)", text)
+        self.assertIn("movement unknown", text)
+
+    def test_wrong_fields_are_refused(self):
+        bad_bodies = [
+            enc_line(1, "X"),                                  # no such wheel
+            enc_line(1, "L", capture=2),                       # flag must be 0 or 1
+            enc_line(1, "L").replace(" 0 0 0 ", " 0 x 0 ", 1),  # delta not a number
+            state_line(1) + " 9",                              # one field too many
+            state_line(1).replace(BOOT, "1234"),               # boot ID too short
+        ]
+        for body in bad_bodies:
+            fields = motor_bench.parse_frame(motor_bench.make_frame(body))
+            self.assertIsNone(motor_bench.parse_telemetry_line(fields), body)
+
+    def test_state_text(self):
+        state = motor_bench.parse_state_line(motor_bench.parse_frame(
+            motor_bench.make_frame(state_line(3, state="BRAKE"))))
+        text = motor_bench.describe_state(state)
+        self.assertIn("session none", text)
+        self.assertIn("BRAKE", text)
+        self.assertIn("command age none", text)
+
+    def test_snapshot_id_wrap_is_not_a_gap(self):
+        monitor = motor_bench.TelemetryMonitor(0.0)
+        for snap in (4294967295, 0):
+            for body in good_set(snap):
+                monitor.add(motor_bench.parse_frame(motor_bench.make_frame(body)), 0.0)
+        self.assertEqual(monitor.complete_sets, 2)
+        self.assertEqual(monitor.missing_ids, 0)
+
+
 SIM = os.environ.get("ROBOT_LINK_SIM", "")
 
 
@@ -332,6 +548,37 @@ class AgainstFirmwareCode(unittest.TestCase):
         motor_bench.check_round_trip(self.link, check)
         motor_bench.check_burst(self.link, check)
         self.assertEqual([passed for _, passed in results], [True, True, True], results)
+
+    def test_real_telemetry_lines_make_complete_sets(self):
+        # The simulator runs one 10 ms cycle per received line; telemetry
+        # comes in the first cycle and then every 10th. The tool collects the
+        # STATE/ENC lines that arrive while it waits for replies.
+        sets = []
+        monitor = motor_bench.TelemetryMonitor(0.0)
+        original_add = monitor.add
+
+        def keep(fields, now):
+            telemetry_set = original_add(fields, now)
+            if telemetry_set is not None:
+                sets.append(telemetry_set)
+            return telemetry_set
+
+        monitor.add = keep
+        self.link.telemetry_monitor = monitor
+        self.link.open_session()
+        for _ in range(12):
+            self.assertEqual(self.link.move(30, -30), "DRIVE")
+
+        self.assertGreaterEqual(len(sets), 2)
+        self.assertEqual(monitor.bad_lines, 0)
+        self.assertEqual(monitor.incomplete_sets, 0)
+        last = sets[-1]
+        self.assertEqual(last["state"]["state"], "DRIVE")
+        self.assertEqual(last["state"]["session"], self.link.session)
+        # The simulator's encoders never get a sample: never shown as 0 movement.
+        for side in ("L", "R"):
+            self.assertEqual(motor_bench.wheel_quality(last[side]), "NO_SAMPLE")
+            self.assertIn("movement unknown", motor_bench.describe_wheel(last[side]))
 
     def test_move_then_stop(self):
         self.link.open_session()

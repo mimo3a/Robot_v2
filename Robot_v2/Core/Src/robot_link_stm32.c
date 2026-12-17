@@ -114,6 +114,13 @@ bool robot_link_board_send_frame(const uint8_t *frame, size_t length)
     return stored;
 }
 
+size_t robot_link_board_tx_free(void)
+{
+    /* Only the task writes into the queue, and the interrupt only takes
+     * bytes out. So the free room can only grow while this runs. */
+    return robot_link_tx_free(&tx_queue);
+}
+
 bool robot_link_board_make_boot_id(char out[33])
 {
     uint32_t words[4] = {0u, 0u, 0u, 0u};

@@ -47,7 +47,9 @@ are attributed separately. Current task checkbox state is authoritative.
 | T035 | COMPLETE (2026-12-17): host link suites 60/60 (all 170 PASS); board link-check 9/9 PASS (round trip max 40.1 ms, burst 8/8, lease end closes session, reset gives new boot ID) | Electrical STOP/lease/fatal timing on pins not measured (SC-002); UART error and saturation behaviour on the board open. See section T035 |
 | T036 | COMPLETE (2026-12-17): Tests/test_telemetry.c, 14 cases, interface Core/Inc/robot_telemetry.h | Tests first: red against the empty stub (11 of 14 fail), all 14 green against a throwaway sketch; registered DISABLED until T037/T038. See section T036 |
 | T037 | COMPLETE (2026-12-17): Core/Src/robot_telemetry.c (snapshot + three lines), shared line builder robot_line.c, RobotControl.move_seen | Host 187/187 PASS (17 telemetry); ARM normal/g0/fi PASS. Not yet called in firmware (T038). See section T037 |
-| T038–T049 | OPEN | No completion inferred |
+| T038 | COMPLETE (2026-12-17; board: status 10 sets/s, link-check 7/7 with telemetry): STATE/ENC L/ENC R every 100 ms from robot_link_service_cycle; ACK first, whole sets only, OFFER/OPENED budget 1000 B/s with telemetry room kept | Host 196/196 PASS; ARM normal/g0/fi PASS. Full board check T040. See section T038 |
+| T039 | COMPLETE (2026-12-17, host only): passive `status` in Tools/motor_bench.py joins STATE/ENC L/ENC R by boot ID + snapshot ID, 200 ms unavailable rule, encoder quality, right scale ~1320, left unknown | Python 42/42 (20 new), host 196/196 PASS. Not yet run on the board (T040). See section T039 |
+| T040–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1172,6 +1174,101 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T039: passive status in the bench tool 2026-12-17
+
+Tools/motor_bench.py, command `status` (and `stop --observe-ms`):
+- Passive: sends nothing, so it never opens, takes over or replaces a session. It can watch
+  while another peer drives.
+- Joins STATE, ENC L and ENC R into one set only when boot ID and snapshot ID are the same.
+  A line of another snapshot throws the unfinished set away (counted "incomplete"). Lines
+  with wrong fields are counted and never used.
+- 200 ms (local clock) without a complete set: prints "STATUS UNAVAILABLE" once per outage
+  and "Status available again" after the next set. Exit code 1 when this happened or no set
+  came. Summary: complete/incomplete sets, bad lines, missing snapshot IDs (wrap
+  4294967295 -> 0 is not a gap), board restarts (new boot ID), longest gap.
+- Encoder quality per wheel: NO_SAMPLE (age 4294967295), CAPTURE_INVALID, STALE (age
+  > 100 ms), CONTINUITY_INVALID, OK. Only OK shows delta, position and turns; all others
+  show "movement unknown", never 0.
+- Scale: right ~1320 counts per output turn (T010, approximate) gives "~N.NN rev"; left
+  always "rev unknown" (not measured on its own; the right value is not used for it).
+- STATE line: session "none" for 0, command age "none" for 4294967295. The legend says
+  that STATE/modes are the requested electrical output and BRAKE does not prove standstill.
+- `--print-every N` (1..100) prints only every N-th set, for long hand-rotation runs.
+- While waiting for replies, STATE/ENC can go to an optional TelemetryMonitor
+  (BenchLink.telemetry_monitor); used by the simulator test.
+Tests (Tools/test_motor_bench.py, 20 new, 42 total): 10 sets/s shown and nothing written to
+the port; different snapshot IDs and same ID with a new boot ID not joined; missing line ->
+set thrown away, 1 missing ID; 200 ms gap -> unavailable once and available again;
+150 ms gap still available; silence from start -> unavailable; --print-every; bad
+--print-every refused; right OK shows -2640 counts = ~-2.00 rev; left OK shows "rev
+unknown"; NO_SAMPLE, CAPTURE_INVALID, STALE (101 ms), CONTINUITY_INVALID (RATE_BOUND, as on
+the board today) all "movement unknown"; 100 ms still fresh; wrong fields refused; ID wrap
+no gap; real firmware telemetry from link_sim gives complete sets with DRIVE and the open
+session, simulator encoders NO_SAMPLE.
+Rule-break check, 10 changes, all caught: no snapshot-ID split (3), delta shown for any
+quality (5), stale limit 1000 ms (1), unavailable after 500 ms (1), left uses right scale
+(1), no recovery (1), continuity ignored (1), no ID wrap (1), print-every ignored (1),
+capture flag not strictly 0/1 (1). Tool restored (mutations only in a scratch copy).
+Results: Python 42/42; host 196/196 PASS (C code unchanged).
+Not done here: run on the board with wheels turned by hand (T040).
+
+## T038: telemetry every 100 ms 2026-12-17
+
+robot_link_service_cycle() now takes both encoders (read only) and has a step 5 after the
+replies: every 100 ms (first set at once) take a snapshot with robot_telemetry_take() and
+send STATE, ENC L, ENC R. Order inside one 10 ms cycle: errors, receive, session cycle
+(STOP, lease, MOVE), replies, telemetry. So the ACK of a command always goes out before the
+set of the same cycle, and the set already shows the new state.
+Rules:
+- whole sets only: the set is sent only if the TX queue has room for all of it (new board
+  function robot_link_board_tx_free()); otherwise it waits for the next 10 ms cycle
+  (counted in telemetry_waits) and keeps its snapshot ID. IDs go 0, 1, 2 ... and wrap.
+- telemetry also without a session (passive watching, T039); no boot ID -> no telemetry.
+- ACK: sent whenever it fits, no budget (the peer needs it to drive).
+- OFFER and OPENED ("extra" replies): at most 1000 bytes per 1-second window, and only if
+  after them room for one full set (480 B) stays free; otherwise dropped and counted in
+  extra_replies_dropped. The peer just sends HELLO/OPEN again. A HELLO flood can therefore
+  not push out ACKs or telemetry.
+Plan deviation: T038 names robot_link.c; the sending lives in robot_link_service.c, which
+already owns the replies and the TX queue use. Snapshot taken in motorTask only (see T037).
+Budget: measured in the host test with MOVE every 100 ms and 10 sets per second: 3320 bytes
+in one second (limit 6900 normal, 7900 total, UART 11520). Longest set 468 B -> at most
+4680 B/s telemetry; ACK at 10 Hz well under 2100 B/s; extra <= 1000 B/s.
+Fake UART board: keeps replies and "all lines" (with telemetry) separately, counts sent
+bytes and can limit TX room. link_sim prints all lines (telemetry included).
+Tools/motor_bench.py: while waiting for a reply, STATE/ENC lines are counted, not printed.
+Tests: 9 new link service cases: 10 sets per second with right order, IDs and CRC;
+telemetry without session (session 0); no boot ID -> nothing; ACK before STATE in the same
+cycle and STATE shows DRIVE; too little room -> no line, next cycle full set with the same
+ID; HELLO flood -> OFFER bytes <= 1000, drops counted, telemetry still every 100 ms; OFFER
+waits when it would take the telemetry room; 2 s of 10 Hz MOVE -> <= 6900 B in the second
+second, 10 ACK and 10 sets; ACK goes out with only 300 B room.
+Rule-break check, 11 changes, all caught: telemetry before replies (1), period 50 ms (3),
+no room check (1), ID not increased (1), ID increased while waiting (1), telemetry without
+boot ID (1), no extra budget (1), no telemetry reserve (1), ACK budgeted (bench tool tests;
+then the new C case ack_not_limited also catches it), budget never counted (1), only the
+first line sent (4). Sources restored and compared.
+Results: host 196/196 PASS; ARM normal f2bdde1ff085..., g0 c42df05c223e..., fi c67d3bb943d7...
+all PASS. RAM: bss 28016 B (+656 B for the snapshot and its text in linkService).
+Stack: telemetry path about 420 B (cycle 40 + send_telemetry 64 + format_set 48 +
+write_state_line 80 + add_signed 48 + add_digits 64 + ...); the MOVE path (about 770 B)
+stays the deepest; motorTask has 2048 B.
+Note: Tests/build/.../robot_bench_stm32.o/.su are stale files from 2026-12-14 (no source,
+not linked into any image).
+Board run by the owner 2026-12-17 (motor power off, normal image, COM3 CP2102):
+- `status --listen-ms 1000`: 30 valid lines, 0 broken; 10 complete sets, snapshot IDs
+  200..209 without gaps, each STATE, ENC L, ENC R. STATE: session 0, READY_DISABLED, NONE,
+  0 0, DISABLED DISABLED, last_seq 0, command_age 4294967295 (no MOVE yet) - as expected.
+  ENC L: raw 0, age 4294967295, capture 0, continuity 0, UNVERIFIED_HARDWARE (left encoder
+  hardware not verified, so no sample is accepted). ENC R: raw 0, delta 0, age 0, capture 1,
+  continuity 0, RATE_BOUND (right rate bound not verified, so continuity stays invalid).
+  Both match the documented encoder evidence state; wheels were not turned.
+- `link-check --no-motor-power` with telemetry running: 7 of 7 PASS; round trip min 15.9,
+  median 26.7, max 44.1 ms (T035 without telemetry: max 40.1 ms); burst 8/8; lease end
+  closes the session.
+Still open for T040: wheels turned by hand (signs, deltas), DRIVE/BRAKE seen in STATE during
+MOVE, 200 ms "status unavailable" rule in the bench tool (T039).
 
 ## T037: telemetry snapshot code 2026-12-17
 

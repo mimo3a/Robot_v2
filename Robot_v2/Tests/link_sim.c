@@ -27,6 +27,10 @@
 static RobotLinkService service;
 static ControlTestRig rig;
 
+/* Encoders that never get a sample: telemetry shows them as not yet valid. */
+static RobotEncoder left_encoder;
+static RobotEncoder right_encoder;
+
 int main(void)
 {
     char line[1024];
@@ -35,14 +39,17 @@ int main(void)
     fake_link_board_reset();
     control_test_init(&rig);
     (void)control_test_ready(&rig);
+    robot_encoder_init(&left_encoder, 32u, 1, false, false);
+    robot_encoder_init(&right_encoder, 16u, -1, false, false);
     robot_link_service_init(&service, SIM_BOOT_ID);
 
     while (fgets(line, sizeof(line), stdin) != NULL) {
         fake_link_board_receive_text(line, now_ms);
-        robot_link_service_cycle(&service, &rig.control, now_ms);
+        robot_link_service_cycle(&service, &rig.control, &left_encoder, &right_encoder, now_ms);
 
-        for (uint32_t i = 0u; i < fake_link_board_sent_count(); ++i) {
-            fputs(fake_link_board_sent(i), stdout);
+        /* Every line, telemetry included, in sending order. */
+        for (uint32_t i = 0u; i < fake_link_board_all_count(); ++i) {
+            fputs(fake_link_board_all(i), stdout);
         }
         fflush(stdout);
         fake_link_board_clear_sent();

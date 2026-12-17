@@ -16,6 +16,16 @@
  *   4. Turn each reply (OFFER, OPENED, ACK) into a text line with CRC and
  *      put it into the TX (transmit) queue. The UART sends it by interrupt;
  *      nothing here waits for the UART.
+ *      ACK goes out whenever it fits. OFFER and OPENED are "extra" traffic
+ *      (T038): at most 1000 bytes per second, and only if room for one full
+ *      telemetry set stays free. A HELLO flood can therefore never push out
+ *      the telemetry or an ACK.
+ *   5. Every 100 ms (T038): take a telemetry snapshot (after the commands of
+ *      this cycle, so it shows the new state) and send its three lines
+ *      STATE, ENC L, ENC R together or not at all. If the TX queue has no room
+ *      for the whole set, try again in the next 10 ms cycle.
+ *      The link sends telemetry also without a session, so a bench computer
+ *      can watch without taking control. No boot ID: no telemetry.
  *
  * Everything runs in the control task only. So the inbox is written and
  * read by the same task, and they can never run at the same time.
@@ -26,8 +36,10 @@
  */
 
 #include "robot_control.h"
+#include "robot_encoder.h"
 #include "robot_link.h"
 #include "robot_session.h"
+#include "robot_telemetry.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -51,7 +63,25 @@ typedef struct {
      * and replies that did not fit into the TX queue. */
     uint32_t frames_refused;
     uint32_t replies_dropped;
+
+    /* Telemetry (T038). The snapshot and its text live here, not on the stack. */
+    RobotTelemetrySnapshot snapshot;
+    char telemetry_text[ROBOT_TELEMETRY_SET_MAX_BYTES];
+    bool telemetry_sent_once;       /* false until the first set went out */
+    uint32_t telemetry_sent_ms;     /* time of the last set that went out */
+    uint32_t next_snapshot_id;      /* ID of the next set; wraps to 0 */
+    uint32_t telemetry_waits;       /* times a set had to wait for TX room */
+
+    /* Budget for OFFER and OPENED: bytes used in the current 1-second window. */
+    uint32_t extra_window_start_ms;
+    uint32_t extra_bytes_in_window;
+    uint32_t extra_replies_dropped; /* OFFER/OPENED not sent because of the budget */
 } RobotLinkService;
+
+/* Telemetry period and the budget for extra replies (contract). */
+#define ROBOT_LINK_SERVICE_TELEMETRY_PERIOD_MS 100u
+#define ROBOT_LINK_SERVICE_EXTRA_WINDOW_MS 1000u
+#define ROBOT_LINK_SERVICE_EXTRA_BYTES_PER_WINDOW 1000u
 
 /* Start state: empty parser and inbox, no session.
  * boot_id is the 32-digit boot ID from the RNG (random number generator),
@@ -59,8 +89,11 @@ typedef struct {
  * can be opened, but the lease check still runs every cycle. */
 void robot_link_service_init(RobotLinkService *service, const char *boot_id);
 
-/* One 10 ms cycle (steps 1-4 above). */
+/* One 10 ms cycle (steps 1-5 above). The encoders are only read, for the
+ * telemetry snapshot. Call it only from the task that owns control and both
+ * encoders (motorTask), so the snapshot never sees half-changed values. */
 void robot_link_service_cycle(RobotLinkService *service, RobotControl *control,
+                              const RobotEncoder *left, const RobotEncoder *right,
                               uint32_t now_ms);
 
 /* Write one reply as a text line: body, '*', 8 hex digits of CRC-32, LF.

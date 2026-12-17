@@ -4,8 +4,11 @@ It talks to the STM32 over USART2 with the bench link protocol:
 specs/001-safe-motor-control/contracts/motor-link.md
 
 Commands:
-  status     Only listen and print what the board sends. Never sends anything,
-             so it never takes over a session.
+  status     Only listen and show the telemetry (T039). Never sends anything,
+             so it never takes over or replaces a session: it can watch while
+             another program drives. It shows each complete snapshot (STATE,
+             ENC L, ENC R with the same snapshot ID) with units and quality,
+             and says "status unavailable" after 200 ms without one.
   open       HELLO -> OFFER -> OPEN -> OPENED. Prints the session.
   move       Opens a session, sends MOVE 10 times per second for the given
              time, then sends STOP. The wheels stay braked after that.
@@ -59,6 +62,18 @@ REPLY_TIMEOUT_S = 0.300       # wait this long for OFFER, OPENED or a STOP ACK
 MAX_MISSED_ACKS = 3           # give up after this many MOVE frames in a row without ACK
 MAX_DURATION_MS = 10000       # longest move this tool allows in one run
 MAX_OBSERVE_MS = 600000       # longest listening time
+MAX_PRINT_EVERY = 100         # status --print-every: show at most every 100th set
+
+# Telemetry numbers (contract "Telemetry", data-model.md).
+STATUS_UNAVAILABLE_S = 0.200  # no complete snapshot for this long: status unavailable
+ENCODER_STALE_MS = 100        # an encoder sample older than this is stale
+NO_VALUE = 4294967295         # age fields: "no value" (no sample, no MOVE yet)
+SNAPSHOT_ID_RANGE = 4294967296  # snapshot IDs are uint32 and wrap to 0
+
+# Encoder scale: counts per turn of the gearbox output shaft.
+# Right: measured by hand (T010), about 1320. It is approximate.
+# Left: not measured on its own yet. The right value must NOT be used for it.
+RIGHT_COUNTS_PER_REV = 1320
 
 
 class BenchError(Exception):
@@ -239,6 +254,10 @@ class BenchLink:
         self.waiting_frames = []      # valid frames received but not yet used
         self.bad_frames = 0           # lines with a wrong format or CRC
         self.other_frames = 0         # valid frames nobody waited for
+        self.telemetry_frames = 0     # STATE/ENC lines skipped while waiting
+        # Optional TelemetryMonitor. When set, STATE/ENC lines that arrive
+        # while we wait for a reply are given to it instead of being lost.
+        self.telemetry_monitor = None
 
         # A new random peer ID for every run of the tool.
         self.peer_id = secrets.token_hex(16).upper()
@@ -273,6 +292,8 @@ class BenchLink:
 
         Returns its fields, or None after timeout_s. Frames that do not match
         are printed and dropped (for example a late ACK of an older MOVE).
+        Telemetry (STATE, ENC; every 100 ms since T038) is only counted, not
+        printed, so it does not flood the screen.
         """
         deadline = self.clock() + timeout_s
         while True:
@@ -280,23 +301,16 @@ class BenchLink:
                 fields = self.waiting_frames.pop(0)
                 if matches(fields):
                     return fields
+                if is_telemetry_frame(fields):
+                    self.telemetry_frames += 1
+                    if self.telemetry_monitor is not None:
+                        self.telemetry_monitor.add(fields, self.clock())
+                    continue
                 self.other_frames += 1
                 self.log("  (other frame: " + " ".join(fields) + ")")
             if self.clock() >= deadline:
                 return None
             self._receive()
-
-    def listen(self, duration_s):
-        """Only receive for duration_s and print every frame. Returns how many."""
-        count = 0
-        end = self.clock() + duration_s
-        while self.clock() < end:
-            self._receive()
-            while self.waiting_frames:
-                fields = self.waiting_frames.pop(0)
-                count += 1
-                self.log("  " + " ".join(fields))
-        return count
 
     # -- protocol steps -------------------------------------------------------
 
@@ -370,22 +384,396 @@ class BenchLink:
 
 
 # ---------------------------------------------------------------------------
+# Telemetry (T039): STATE, ENC L, ENC R every 100 ms
+# ---------------------------------------------------------------------------
+#
+# The board sends one "snapshot" every 100 ms as three lines with the same
+# snapshot ID:
+#   V1 STATE <boot_id> <snap> <session> <state> <reason> <left_pct> <right_pct>
+#            <left_mode> <right_mode> <last_seq> <command_age_ms>
+#   V1 ENC <boot_id> <snap> L <raw> <delta> <position> <age_ms>
+#          <capture_valid> <continuity_valid> <reason>
+#   V1 ENC <boot_id> <snap> R ... (the same for the right wheel)
+#
+# Rules this tool keeps (contract "Telemetry"):
+#   - Lines with different snapshot IDs (or boot IDs) are never joined into
+#     one set. An incomplete set is thrown away and counted.
+#   - After 200 ms without a complete set the status is "unavailable". The tool
+#     then does not guess: no "stopped", no "healthy".
+#   - A missing, invalid or stale encoder value is shown as "movement unknown",
+#     never as 0. A 0 would look like "the wheel stands still".
+
+STATE_FIELD_COUNT = 13
+ENC_FIELD_COUNT = 12
+
+
+def is_telemetry_frame(fields):
+    """True for STATE and ENC lines (valid frame, any content)."""
+    if len(fields) < 2:
+        return False
+    return fields[1] == "STATE" or fields[1] == "ENC"
+
+
+def parse_unsigned(text):
+    """Decimal digits only -> int, or None. No sign, no spaces."""
+    if text == "":
+        return None
+    for char in text:
+        if char not in "0123456789":
+            return None
+    return int(text)
+
+
+def parse_signed(text):
+    """Optional '-' and decimal digits -> int, or None."""
+    if text.startswith("-"):
+        number = parse_unsigned(text[1:])
+        if number is None:
+            return None
+        return -number
+    return parse_unsigned(text)
+
+
+def parse_flag(text):
+    """'0' -> False, '1' -> True, anything else -> None."""
+    if text == "0":
+        return False
+    if text == "1":
+        return True
+    return None
+
+
+def parse_state_line(fields):
+    """Fields of a STATE line -> dict, or None if a field is wrong."""
+    if len(fields) != STATE_FIELD_COUNT:
+        return None
+    if fields[0] != "V1" or fields[1] != "STATE":
+        return None
+    if not is_upper_hex_id(fields[2]):
+        return None
+
+    snap = parse_unsigned(fields[3])
+    session = parse_unsigned(fields[4])
+    left_percent = parse_signed(fields[7])
+    right_percent = parse_signed(fields[8])
+    last_sequence = parse_unsigned(fields[11])
+    command_age = parse_unsigned(fields[12])
+    numbers = [snap, session, left_percent, right_percent, last_sequence, command_age]
+    if None in numbers:
+        return None
+
+    return {
+        "boot_id": fields[2],
+        "snap": snap,
+        "session": session,
+        "state": fields[5],
+        "reason": fields[6],
+        "left_percent": left_percent,
+        "right_percent": right_percent,
+        "left_mode": fields[9],
+        "right_mode": fields[10],
+        "last_sequence": last_sequence,
+        "command_age_ms": command_age,
+    }
+
+
+def parse_encoder_line(fields):
+    """Fields of an ENC line -> dict, or None if a field is wrong."""
+    if len(fields) != ENC_FIELD_COUNT:
+        return None
+    if fields[0] != "V1" or fields[1] != "ENC":
+        return None
+    if not is_upper_hex_id(fields[2]):
+        return None
+    side = fields[4]
+    if side != "L" and side != "R":
+        return None
+
+    snap = parse_unsigned(fields[3])
+    raw = parse_unsigned(fields[5])
+    delta = parse_signed(fields[6])
+    position = parse_signed(fields[7])
+    age = parse_unsigned(fields[8])
+    capture_valid = parse_flag(fields[9])
+    continuity_valid = parse_flag(fields[10])
+    values = [snap, raw, delta, position, age, capture_valid, continuity_valid]
+    if None in values:
+        return None
+
+    return {
+        "boot_id": fields[2],
+        "snap": snap,
+        "side": side,
+        "raw": raw,
+        "delta": delta,
+        "position": position,
+        "age_ms": age,
+        "capture_valid": capture_valid,
+        "continuity_valid": continuity_valid,
+        "reason": fields[11],
+    }
+
+
+def parse_telemetry_line(fields):
+    """STATE/ENC fields -> (part name, dict), or None if the line is wrong.
+    The part name is "STATE", "L" or "R": the three parts of one set."""
+    if fields[1] == "STATE":
+        state = parse_state_line(fields)
+        if state is None:
+            return None
+        return ("STATE", state)
+    encoder = parse_encoder_line(fields)
+    if encoder is None:
+        return None
+    return (encoder["side"], encoder)
+
+
+class TelemetryMonitor:
+    """Joins telemetry lines into complete sets and watches the 200 ms rule.
+
+    It only reads lines. It never sends anything.
+    """
+
+    def __init__(self, now):
+        self.collecting_key = None    # (boot ID, snapshot ID) of the set being collected
+        self.collecting = {}          # part name -> dict, for that one set
+        self.last_set_time = now      # local time of the last complete set (or of the start)
+        self.last_key = None          # (boot ID, snapshot ID) of the last complete set
+        self.unavailable = False      # True while there is no complete set for > 200 ms
+
+        self.complete_sets = 0
+        self.incomplete_sets = 0      # sets thrown away because a line was missing
+        self.bad_lines = 0            # STATE/ENC lines with wrong fields
+        self.missing_ids = 0          # snapshot IDs between two sets that never came complete
+        self.boot_changes = 0         # the board restarted (new boot ID)
+        self.unavailable_count = 0    # how often the status became unavailable
+        self.longest_gap_s = 0.0      # longest time without a complete set
+
+    def add(self, fields, now):
+        """Take one STATE/ENC line. Returns the complete set when this line
+        finished one, otherwise None."""
+        parsed = parse_telemetry_line(fields)
+        if parsed is None:
+            self.bad_lines += 1
+            return None
+        part, values = parsed
+        key = (values["boot_id"], values["snap"])
+
+        # A line of another snapshot: the set we were collecting will never be
+        # complete. Throw it away; never mix lines of two snapshots.
+        if self.collecting_key is not None and key != self.collecting_key:
+            self.incomplete_sets += 1
+            self.collecting_key = None
+            self.collecting = {}
+
+        if self.collecting_key is None:
+            self.collecting_key = key
+
+        # The same part twice in one set: keep the first, count the second as bad.
+        if part in self.collecting:
+            self.bad_lines += 1
+            return None
+        self.collecting[part] = values
+
+        if len(self.collecting) < 3:
+            return None
+
+        telemetry_set = {
+            "boot_id": key[0],
+            "snap": key[1],
+            "state": self.collecting["STATE"],
+            "L": self.collecting["L"],
+            "R": self.collecting["R"],
+        }
+        self.collecting_key = None
+        self.collecting = {}
+        self._set_complete(key, now)
+        return telemetry_set
+
+    def _set_complete(self, key, now):
+        """Bookkeeping for one complete set: gaps, missing IDs, restarts."""
+        self.complete_sets += 1
+        gap_s = now - self.last_set_time
+        if gap_s > self.longest_gap_s:
+            self.longest_gap_s = gap_s
+
+        if self.last_key is not None:
+            last_boot, last_snap = self.last_key
+            boot, snap = key
+            if boot != last_boot:
+                self.boot_changes += 1
+            else:
+                # IDs go up by 1 and wrap from 4294967295 to 0.
+                missing = (snap - last_snap - 1) % SNAPSHOT_ID_RANGE
+                self.missing_ids += missing
+
+        self.last_key = key
+        self.last_set_time = now
+        self.unavailable = False
+
+    def check_time(self, now):
+        """Call often. Returns True at the moment the status becomes
+        unavailable (once per outage)."""
+        silent_s = now - self.last_set_time
+        if silent_s > self.longest_gap_s:
+            self.longest_gap_s = silent_s
+        if self.unavailable:
+            return False
+        if silent_s <= STATUS_UNAVAILABLE_S:
+            return False
+        self.unavailable = True
+        self.unavailable_count += 1
+        return True
+
+
+def wheel_quality(encoder):
+    """One word for how far an encoder value can be trusted.
+    Only "OK" values may be read as movement."""
+    if encoder["age_ms"] == NO_VALUE:
+        return "NO_SAMPLE"
+    if not encoder["capture_valid"]:
+        return "CAPTURE_INVALID"
+    if encoder["age_ms"] > ENCODER_STALE_MS:
+        return "STALE"
+    if not encoder["continuity_valid"]:
+        return "CONTINUITY_INVALID"
+    return "OK"
+
+
+def revolutions_text(encoder):
+    """Position in output shaft turns. Only the right scale is known."""
+    if encoder["side"] == "R":
+        turns = encoder["position"] / RIGHT_COUNTS_PER_REV
+        return f"~{turns:.2f} rev"
+    return "rev unknown"
+
+
+def describe_wheel(encoder):
+    """One text line for one wheel's encoder."""
+    if encoder["side"] == "L":
+        name = "left "
+    else:
+        name = "right"
+    quality = wheel_quality(encoder)
+
+    if encoder["age_ms"] == NO_VALUE:
+        age_text = "no sample yet"
+    else:
+        age_text = f"age {encoder['age_ms']} ms"
+
+    text = f"{name} {quality} ({encoder['reason']})  raw {encoder['raw']}  {age_text}"
+    if quality == "OK":
+        text += f"  delta {encoder['delta']}  position {encoder['position']} counts"
+        text += f"  {revolutions_text(encoder)}"
+    else:
+        # Never print the delta of a value we cannot trust: it would read as
+        # "the wheel did not move".
+        text += "  movement unknown"
+    return text
+
+
+def describe_state(state):
+    """One text line for the STATE part of a set."""
+    if state["session"] == 0:
+        session_text = "none"
+    else:
+        session_text = str(state["session"])
+    if state["command_age_ms"] == NO_VALUE:
+        age_text = "none"
+    else:
+        age_text = f"{state['command_age_ms']} ms"
+    return (f"session {session_text}  {state['state']}  reason {state['reason']}  "
+            f"out L {state['left_percent']} % {state['left_mode']}, "
+            f"R {state['right_percent']} % {state['right_mode']}  "
+            f"last seq {state['last_sequence']}  command age {age_text}")
+
+
+def describe_set(telemetry_set):
+    """Three text lines for one complete set."""
+    return [
+        f"snap {telemetry_set['snap']}  " + describe_state(telemetry_set["state"]),
+        "    " + describe_wheel(telemetry_set["L"]),
+        "    " + describe_wheel(telemetry_set["R"]),
+    ]
+
+
+TELEMETRY_LEGEND = [
+    "Encoder scale: right ~1320 counts per output turn (measured by hand, approximate);",
+    "  left UNKNOWN (not measured on its own yet; the right value is not used for it).",
+    "Encoder quality: only OK values show movement. NO_SAMPLE, CAPTURE_INVALID,",
+    "  STALE (older than 100 ms) and CONTINUITY_INVALID show 'movement unknown', not 0.",
+    "STATE and modes are the requested electrical output. BRAKE does not prove",
+    "  that the wheels stand still.",
+]
+
+UNAVAILABLE_TEXT = ("STATUS UNAVAILABLE: no complete set for more than 200 ms. "
+                    "Do not assume that the wheels stand still or that the board is healthy.")
+
+
+def watch_telemetry(link, duration_s, print_every):
+    """Only receive for duration_s and show telemetry. Sends nothing.
+    Prints every print_every-th complete set. Returns the TelemetryMonitor."""
+    monitor = TelemetryMonitor(link.clock())
+    end = link.clock() + duration_s
+    while link.clock() < end:
+        link._receive()
+        now = link.clock()
+        while link.waiting_frames:
+            fields = link.waiting_frames.pop(0)
+            if not is_telemetry_frame(fields):
+                link.other_frames += 1
+                link.log("  (other frame: " + " ".join(fields) + ")")
+                continue
+            was_unavailable = monitor.unavailable
+            telemetry_set = monitor.add(fields, now)
+            if telemetry_set is None:
+                continue
+            if was_unavailable:
+                link.log("Status available again.")
+            if monitor.complete_sets % print_every == 0:
+                for text in describe_set(telemetry_set):
+                    link.log("  " + text)
+        if monitor.check_time(link.clock()):
+            link.log(UNAVAILABLE_TEXT)
+    return monitor
+
+
+def log_telemetry_summary(link, monitor):
+    longest_ms = monitor.longest_gap_s * 1000.0
+    link.log(f"Complete sets: {monitor.complete_sets}, thrown away (incomplete): "
+             f"{monitor.incomplete_sets}, bad telemetry lines: {monitor.bad_lines}, "
+             f"broken lines: {link.bad_frames}.")
+    link.log(f"Missing snapshot IDs: {monitor.missing_ids}, board restarts seen: "
+             f"{monitor.boot_changes}, status unavailable: {monitor.unavailable_count} times, "
+             f"longest time without a complete set: {longest_ms:.0f} ms.")
+
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
-BRAKE_NOTE = ("Both wheels are braking (BRAKE). They stay braked after this program ends. "
+BRAKE_NOTE =("Both wheels are braking (BRAKE). They stay braked after this program ends. "
               "Only a new MOVE, a fault or a restart releases it. "
               "An ACK does not prove that the wheels stand still.")
 
 
-def run_status(link, listen_ms):
-    """Listen only. Returns how many valid frames came."""
+def run_status(link, listen_ms, print_every=1):
+    """Listen only (passive): nothing is sent, so no session is opened or
+    replaced. Returns 0 when complete sets came and the status never became
+    unavailable, otherwise 1."""
     link.log(f"Listening for {listen_ms} ms. Nothing is sent.")
-    count = link.listen(listen_ms / 1000.0)
-    link.log(f"Valid frames: {count}, broken lines: {link.bad_frames}.")
-    if count == 0:
-        link.log("No frames. The firmware sends no telemetry yet (STATE/ENC come with T038).")
-    return count
+    for text in TELEMETRY_LEGEND:
+        link.log(text)
+    monitor = watch_telemetry(link, listen_ms / 1000.0, print_every)
+    log_telemetry_summary(link, monitor)
+
+    if monitor.complete_sets == 0:
+        link.log("No complete set. Check: normal firmware flashed, board running, "
+                 "TX/RX not swapped, common ground, right port.")
+        return 1
+    if monitor.unavailable_count > 0:
+        return 1
+    return 0
 
 
 def run_open(link):
@@ -452,7 +840,8 @@ def run_stop(link, observe_ms):
     ok = send_final_stop(link)
     if observe_ms > 0:
         link.log(f"Listening for {observe_ms} ms.")
-        link.listen(observe_ms / 1000.0)
+        monitor = watch_telemetry(link, observe_ms / 1000.0, 1)
+        log_telemetry_summary(link, monitor)
     if ok:
         return 0
     return 1
@@ -673,6 +1062,9 @@ def build_parser():
 
     status = commands.add_parser("status", help="listen only, send nothing")
     status.add_argument("--listen-ms", type=int, default=1000)
+    status.add_argument("--print-every", type=int, default=1,
+                        help=f"show only every N-th complete set, 1..{MAX_PRINT_EVERY} "
+                             f"(10 sets come per second)")
 
     commands.add_parser("open", help="open a session and print it")
 
@@ -711,6 +1103,8 @@ def check_arguments(args):
     if args.command == "status":
         if args.listen_ms < 0 or args.listen_ms > MAX_OBSERVE_MS:
             return f"--listen-ms must be 0..{MAX_OBSERVE_MS}"
+        if args.print_every < 1 or args.print_every > MAX_PRINT_EVERY:
+            return f"--print-every must be 1..{MAX_PRINT_EVERY}"
     if args.command == "stop":
         if args.observe_ms < 0 or args.observe_ms > MAX_OBSERVE_MS:
             return f"--observe-ms must be 0..{MAX_OBSERVE_MS}"
@@ -723,8 +1117,7 @@ def check_arguments(args):
 
 def run_command(link, args):
     if args.command == "status":
-        run_status(link, args.listen_ms)
-        return 0
+        return run_status(link, args.listen_ms, args.print_every)
     if args.command == "open":
         return run_open(link)
     if args.command == "move":

@@ -25,6 +25,11 @@ bool robot_link_board_read_byte(uint8_t *byte, uint32_t *tick_ms);
  * Returns false when the frame was refused (too long or no free room). */
 bool robot_link_board_send_frame(const uint8_t *frame, size_t length);
 
+/* Free bytes in the TX queue right now (T038). The UART interrupt only frees
+ * room while we look, so the real room is never smaller than this value.
+ * Used to send the three telemetry lines all together or not at all. */
+size_t robot_link_board_tx_free(void);
+
 /* Make a new random boot ID (32 uppercase hex digits, 128 bits) with the
  * hardware RNG (random number generator). Call once at startup.
  * A new ID on every start makes all frames from before a restart invalid.

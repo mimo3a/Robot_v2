@@ -33,6 +33,8 @@
 /* Large, so they live here and not on the stack. */
 static RobotLinkService service;
 static ControlTestRig rig;
+static RobotEncoder left_encoder;
+static RobotEncoder right_encoder;
 static uint32_t now_ms;
 
 /* ------------------------------------------------------------------------
@@ -45,6 +47,8 @@ static void start(void)
     fake_link_board_reset();
     control_test_init(&rig);
     (void)control_test_ready(&rig);
+    robot_encoder_init(&left_encoder, 32u, 1, true, true);
+    robot_encoder_init(&right_encoder, 16u, -1, true, true);
     robot_link_service_init(&service, BOOT);
     now_ms = 1000u;
 }
@@ -52,7 +56,7 @@ static void start(void)
 /* One control cycle now. */
 static void cycle(void)
 {
-    robot_link_service_cycle(&service, &rig.control, now_ms);
+    robot_link_service_cycle(&service, &rig.control, &left_encoder, &right_encoder, now_ms);
     control_test_observe(&rig);
 }
 
@@ -456,6 +460,222 @@ static int largest_numbers_in_text(void)
  * Test runner: CTest passes the case name as the only argument.
  * ------------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------------
+ * Telemetry (T038): STATE, ENC L, ENC R every 100 ms
+ * ------------------------------------------------------------------------ */
+
+/* Line number "index" of all sent lines (telemetry included) starts with text. */
+static bool line_starts_with(uint32_t index, const char *text)
+{
+    return strncmp(fake_link_board_all(index), text, strlen(text)) == 0;
+}
+
+/* How many of all sent lines start with text. */
+static uint32_t count_lines_starting(const char *text)
+{
+    uint32_t count = 0u;
+    for (uint32_t i = 0u; i < fake_link_board_all_count(); ++i) {
+        if (line_starts_with(i, text)) {
+            count = count + 1u;
+        }
+    }
+    return count;
+}
+
+/* Ten sets in one second: STATE, ENC L, ENC R, all with the same snapshot ID,
+ * IDs 0, 1, 2 ... in order, every line with a right CRC. */
+static int telemetry_every_100ms(void)
+{
+    char prefix[128];
+
+    start();
+    run_ms(1000u);
+
+    CHECK(fake_link_board_all_count() == 30u);
+    for (uint32_t set = 0u; set < 10u; ++set) {
+        uint32_t first = set * 3u;
+
+        snprintf(prefix, sizeof(prefix), "V1 STATE " BOOT " %lu ", (unsigned long)set);
+        CHECK(line_starts_with(first, prefix));
+        snprintf(prefix, sizeof(prefix), "V1 ENC " BOOT " %lu L ", (unsigned long)set);
+        CHECK(line_starts_with(first + 1u, prefix));
+        snprintf(prefix, sizeof(prefix), "V1 ENC " BOOT " %lu R ", (unsigned long)set);
+        CHECK(line_starts_with(first + 2u, prefix));
+        for (uint32_t i = first; i < first + 3u; ++i) {
+            CHECK(line_is_valid(fake_link_board_all(i)));
+        }
+    }
+    return 0;
+}
+
+/* Telemetry also comes without a session (watching without control):
+ * session 0, state READY_DISABLED. */
+static int telemetry_without_session(void)
+{
+    char field[64];
+
+    start();
+    run_ms(10u);
+
+    CHECK(fake_link_board_all_count() == 3u);
+    field_of(fake_link_board_all(0u), 4u, field, sizeof(field));
+    CHECK(strcmp(field, "0") == 0);
+    field_of(fake_link_board_all(0u), 5u, field, sizeof(field));
+    CHECK(strcmp(field, "READY_DISABLED") == 0);
+    return 0;
+}
+
+/* No boot ID (closed link): no telemetry at all. */
+static int no_telemetry_without_boot_id(void)
+{
+    start();
+    robot_link_service_init(&service, NULL);
+    run_ms(500u);
+
+    CHECK(fake_link_board_all_count() == 0u);
+    return 0;
+}
+
+/* When a MOVE and a telemetry set come in the same cycle, the ACK goes out
+ * first, and the set already shows the new state (DRIVE). */
+static int ack_goes_before_telemetry(void)
+{
+    char field[64];
+    char session_text[32];
+    unsigned long long session;
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    now_ms = service.telemetry_sent_ms + 100u;   /* telemetry is due in this cycle */
+    move(session, 1u, 30, 30);
+
+    CHECK(fake_link_board_all_count() == 4u);
+    CHECK(line_starts_with(0u, "V1 ACK "));
+    CHECK(line_starts_with(1u, "V1 STATE "));
+    field_of(fake_link_board_all(1u), 5u, field, sizeof(field));
+    CHECK(strcmp(field, "DRIVE") == 0);
+    field_of(fake_link_board_all(1u), 4u, field, sizeof(field));
+    snprintf(session_text, sizeof(session_text), "%llu", session);
+    CHECK(strcmp(field, session_text) == 0);
+    return 0;
+}
+
+/* Too little TX room: no line of the set goes out (never a part of a set).
+ * The next cycle with room sends the whole set, with the same snapshot ID. */
+static int telemetry_waits_for_room(void)
+{
+    start();
+    fake_link_board_set_tx_free(100u);
+    run_ms(10u);
+    CHECK(fake_link_board_all_count() == 0u);
+    CHECK(service.telemetry_waits == 1u);
+
+    fake_link_board_set_tx_free(2000u);
+    run_ms(10u);
+    CHECK(fake_link_board_all_count() == 3u);
+    CHECK(line_starts_with(0u, "V1 STATE " BOOT " 0 "));
+    CHECK(line_starts_with(1u, "V1 ENC " BOOT " 0 L "));
+    CHECK(line_starts_with(2u, "V1 ENC " BOOT " 0 R "));
+    return 0;
+}
+
+/* A HELLO flood: OFFER lines use at most 1000 bytes in one second, the rest
+ * is dropped and counted, and telemetry still goes out every 100 ms. */
+static int hello_flood_keeps_budget(void)
+{
+    uint32_t offer_bytes = 0u;
+
+    start();
+    for (uint32_t i = 0u; i < 50u; ++i) {
+        now_ms = now_ms + 10u;
+        peer_sends("V1 HELLO " PEER);
+        cycle();
+    }
+
+    for (uint32_t i = 0u; i < fake_link_board_all_count(); ++i) {
+        if (line_starts_with(i, "V1 OFFER ")) {
+            offer_bytes = offer_bytes + (uint32_t)strlen(fake_link_board_all(i));
+        }
+    }
+    CHECK(offer_bytes > 0u);
+    CHECK(offer_bytes <= ROBOT_LINK_SERVICE_EXTRA_BYTES_PER_WINDOW);
+    CHECK(service.extra_replies_dropped > 0u);
+    CHECK(count_lines_starting("V1 STATE ") == 5u);   /* 500 ms */
+    return 0;
+}
+
+/* OFFER waits when it would take the room a telemetry set needs. */
+static int offer_keeps_room_for_telemetry(void)
+{
+    start();
+    fake_link_board_set_tx_free(500u);   /* OFFER (about 90) + 480 does not fit */
+    peer_sends("V1 HELLO " PEER);
+    now_ms = now_ms + 10u;
+    cycle();
+
+    CHECK(count_lines_starting("V1 OFFER ") == 0u);
+    CHECK(service.extra_replies_dropped == 1u);
+    CHECK(count_lines_starting("V1 STATE ") == 1u);
+    return 0;
+}
+
+/* ACK has no budget and needs no telemetry reserve: with only 300 bytes of
+ * TX room (less than one telemetry set) the ACK still goes out. */
+static int ack_not_limited(void)
+{
+    unsigned long long session;
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    fake_link_board_set_tx_free(300u);
+    move(session, 1u, 20, 20);
+    CHECK(fake_link_board_sent_count() == 1u);
+    CHECK(newest_line_starts_with("V1 ACK "));
+    return 0;
+}
+
+/* Normal traffic: MOVE every 100 ms for 2 seconds. In the second second the
+ * board sends 10 ACK and 10 telemetry sets, at most 6900 bytes (contract). */
+static int normal_traffic_budget(void)
+{
+    unsigned long long session;
+    unsigned long long sequence = 1u;
+    uint32_t bytes_at_one_second = 0u;
+    uint32_t bytes_in_second_second;
+    uint32_t acks_before = 0u;
+    uint32_t states_before = 0u;
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    for (uint32_t i = 0u; i < 200u; ++i) {
+        if (i == 100u) {
+            bytes_at_one_second = fake_link_board_sent_bytes();
+            acks_before = count_lines_starting("V1 ACK ");
+            states_before = count_lines_starting("V1 STATE ");
+        }
+        now_ms = now_ms + 10u;
+        if (i % 10u == 0u) {
+            move(session, sequence, 50, -50);
+            sequence = sequence + 1u;
+        } else {
+            cycle();
+        }
+    }
+
+    bytes_in_second_second = fake_link_board_sent_bytes() - bytes_at_one_second;
+    CHECK(bytes_in_second_second <= 6900u);
+    CHECK(count_lines_starting("V1 ACK ") - acks_before == 10u);
+    CHECK(count_lines_starting("V1 STATE ") - states_before == 10u);
+    CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
+    return 0;
+}
+
 typedef struct {
     const char *name;
     int (*run)(void);
@@ -474,6 +694,15 @@ static const TestCase test_cases[] = {
     {"full_tx_counts_dropped_reply", full_tx_counts_dropped_reply},
     {"fifth_frame_refused", fifth_frame_refused},
     {"largest_numbers_in_text", largest_numbers_in_text},
+    {"telemetry_every_100ms", telemetry_every_100ms},
+    {"telemetry_without_session", telemetry_without_session},
+    {"no_telemetry_without_boot_id", no_telemetry_without_boot_id},
+    {"ack_goes_before_telemetry", ack_goes_before_telemetry},
+    {"telemetry_waits_for_room", telemetry_waits_for_room},
+    {"hello_flood_keeps_budget", hello_flood_keeps_budget},
+    {"offer_keeps_room_for_telemetry", offer_keeps_room_for_telemetry},
+    {"normal_traffic_budget", normal_traffic_budget},
+    {"ack_not_limited", ack_not_limited},
 };
 
 int main(int argc, char **argv)

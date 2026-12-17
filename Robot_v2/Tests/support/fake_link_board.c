@@ -14,6 +14,11 @@ static uint32_t rx_read;
 
 static char sent[FAKE_LINK_MAX_SENT][FAKE_LINK_LINE_CHARS];
 static uint32_t sent_count;
+static char all[FAKE_LINK_MAX_ALL][FAKE_LINK_LINE_CHARS];
+static uint32_t all_count;
+static uint32_t sent_bytes;
+static bool tx_limited;
+static uint32_t tx_free;
 static bool refuse_sends;
 static uint32_t dropped_frames;
 
@@ -25,6 +30,10 @@ void fake_link_board_reset(void)
     rx_written = 0u;
     rx_read = 0u;
     sent_count = 0u;
+    all_count = 0u;
+    sent_bytes = 0u;
+    tx_limited = false;
+    tx_free = 0u;
     refuse_sends = false;
     dropped_frames = 0u;
     rx_overflows = 0u;
@@ -80,9 +89,46 @@ const char *fake_link_board_sent(uint32_t index)
     return sent[index];
 }
 
+uint32_t fake_link_board_all_count(void)
+{
+    return all_count;
+}
+
+const char *fake_link_board_all(uint32_t index)
+{
+    if (index >= all_count) {
+        return "";
+    }
+    return all[index];
+}
+
+uint32_t fake_link_board_sent_bytes(void)
+{
+    return sent_bytes;
+}
+
+void fake_link_board_set_tx_free(uint32_t bytes)
+{
+    tx_limited = true;
+    tx_free = bytes;
+}
+
 void fake_link_board_clear_sent(void)
 {
     sent_count = 0u;
+    all_count = 0u;
+}
+
+/* True for the telemetry lines, which are kept only in the "all" list. */
+static bool is_telemetry(const uint8_t *frame, size_t length)
+{
+    if (length >= 9u && memcmp(frame, "V1 STATE ", 9u) == 0) {
+        return true;
+    }
+    if (length >= 7u && memcmp(frame, "V1 ENC ", 7u) == 0) {
+        return true;
+    }
+    return false;
 }
 
 /* ------------------------------------------------------------------------
@@ -107,14 +153,48 @@ bool robot_link_board_read_byte(uint8_t *byte, uint32_t *tick_ms)
 
 bool robot_link_board_send_frame(const uint8_t *frame, size_t length)
 {
-    if (refuse_sends || sent_count >= FAKE_LINK_MAX_SENT || length >= FAKE_LINK_LINE_CHARS) {
+    bool telemetry = is_telemetry(frame, length);
+
+    if (refuse_sends || length >= FAKE_LINK_LINE_CHARS) {
         dropped_frames = dropped_frames + 1u;
         return false;
     }
-    memcpy(sent[sent_count], frame, length);
-    sent[sent_count][length] = '\0';
-    sent_count = sent_count + 1u;
+    if (tx_limited && length > tx_free) {
+        dropped_frames = dropped_frames + 1u;
+        return false;
+    }
+    if (all_count >= FAKE_LINK_MAX_ALL) {
+        dropped_frames = dropped_frames + 1u;
+        return false;
+    }
+    if (!telemetry && sent_count >= FAKE_LINK_MAX_SENT) {
+        dropped_frames = dropped_frames + 1u;
+        return false;
+    }
+
+    if (tx_limited) {
+        tx_free = tx_free - (uint32_t)length;
+    }
+    sent_bytes = sent_bytes + (uint32_t)length;
+
+    memcpy(all[all_count], frame, length);
+    all[all_count][length] = '\0';
+    all_count = all_count + 1u;
+
+    if (!telemetry) {
+        memcpy(sent[sent_count], frame, length);
+        sent[sent_count][length] = '\0';
+        sent_count = sent_count + 1u;
+    }
     return true;
+}
+
+size_t robot_link_board_tx_free(void)
+{
+    if (tx_limited) {
+        return tx_free;
+    }
+    return 1000000u;   /* no limit set: plenty of room */
 }
 
 bool robot_link_board_make_boot_id(char out[33])

@@ -890,7 +890,8 @@ void StartMotorTask(void *argument)
         /* Bench link: read frames, handle STOP/MOVE, check the 500 ms lease
          * and the fatal latch (robot_control_tick runs inside), send replies.
          * Nothing in it waits for the UART. */
-        robot_link_service_cycle(&linkService, &motorControl, HAL_GetTick());
+        robot_link_service_cycle(&linkService, &motorControl, &leftEncoder, &rightEncoder,
+                                 HAL_GetTick());
 
 #if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
         /* Separate G0 image only. Same output owner, manual arm, no motor power. */

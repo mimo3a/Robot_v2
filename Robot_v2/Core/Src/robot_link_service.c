@@ -100,24 +100,143 @@ static void read_received_frames(RobotLinkService *service)
     }
 }
 
+/* True for OFFER and OPENED. They are "extra" traffic with a byte budget;
+ * ACK is not, because the peer needs it to drive. */
+static bool is_extra_reply(const RobotSessionReply *reply)
+{
+    if (reply->kind == ROBOT_SESSION_REPLY_ACK) {
+        return false;
+    }
+    return true;
+}
+
+/* May an extra reply of this length go out now? Two rules:
+ *   - the 1-second budget of ROBOT_LINK_SERVICE_EXTRA_BYTES_PER_WINDOW bytes;
+ *   - after it, room for one full telemetry set must stay free. */
+static bool extra_reply_allowed(RobotLinkService *service, size_t length, uint32_t now_ms)
+{
+    size_t free_room = robot_link_board_tx_free();
+
+    /* A new 1-second window starts: the budget is full again. */
+    if (now_ms - service->extra_window_start_ms >= ROBOT_LINK_SERVICE_EXTRA_WINDOW_MS) {
+        service->extra_window_start_ms = now_ms;
+        service->extra_bytes_in_window = 0u;
+    }
+
+    if (service->extra_bytes_in_window + length > ROBOT_LINK_SERVICE_EXTRA_BYTES_PER_WINDOW) {
+        return false;
+    }
+    if (free_room < length + ROBOT_TELEMETRY_SET_MAX_BYTES) {
+        return false;
+    }
+    return true;
+}
+
 /* Step 4: send every reply of this cycle. A reply that does not fit into
  * the TX queue is lost and counted; the peer then sees no ACK and must not
- * assume the command was taken. */
-static void send_replies(RobotLinkService *service, uint32_t reply_count)
+ * assume the command was taken. An extra reply over its budget is dropped
+ * and counted separately; the peer simply sends HELLO or OPEN again. */
+static void send_replies(RobotLinkService *service, uint32_t reply_count, uint32_t now_ms)
 {
     uint32_t i;
 
     for (i = 0u; i < reply_count; ++i) {
-        size_t length = robot_link_service_format_reply(&service->replies[i], service->line);
+        const RobotSessionReply *reply = &service->replies[i];
+        size_t length = robot_link_service_format_reply(reply, service->line);
         bool sent = false;
 
-        if (length > 0u) {
+        if (length == 0u) {
+            service->replies_dropped = service->replies_dropped + 1u;
+            continue;
+        }
+
+        if (is_extra_reply(reply)) {
+            if (!extra_reply_allowed(service, length, now_ms)) {
+                service->extra_replies_dropped = service->extra_replies_dropped + 1u;
+                continue;
+            }
+            sent = robot_link_board_send_frame((const uint8_t *)service->line, length);
+            if (sent) {
+                service->extra_bytes_in_window = service->extra_bytes_in_window + (uint32_t)length;
+            }
+        } else {
             sent = robot_link_board_send_frame((const uint8_t *)service->line, length);
         }
+
         if (!sent) {
             service->replies_dropped = service->replies_dropped + 1u;
         }
     }
+}
+
+/* True when the next telemetry set is due: the first one at once, then
+ * every ROBOT_LINK_SERVICE_TELEMETRY_PERIOD_MS. */
+static bool telemetry_due(const RobotLinkService *service, uint32_t now_ms)
+{
+    if (!service->telemetry_sent_once) {
+        return true;
+    }
+    return now_ms - service->telemetry_sent_ms >= ROBOT_LINK_SERVICE_TELEMETRY_PERIOD_MS;
+}
+
+/* Send the three lines of telemetry_text (total bytes), one frame per line.
+ * The caller already checked that all of them fit. */
+static void send_telemetry_lines(RobotLinkService *service, size_t total)
+{
+    size_t line_start = 0u;
+    size_t i;
+
+    for (i = 0u; i < total; ++i) {
+        if (service->telemetry_text[i] != '\n') {
+            continue;
+        }
+        size_t length = i + 1u - line_start;   /* with the LF */
+        (void)robot_link_board_send_frame((const uint8_t *)&service->telemetry_text[line_start],
+                                          length);
+        line_start = i + 1u;
+    }
+}
+
+/* Step 5: telemetry every 100 ms, all three lines or none. */
+static void send_telemetry(RobotLinkService *service, const RobotControl *control,
+                           const RobotEncoder *left, const RobotEncoder *right,
+                           uint32_t now_ms)
+{
+    RobotTelemetryCounters counters;
+    const char *boot_id = NULL;
+    size_t total;
+
+    if (!telemetry_due(service, now_ms)) {
+        return;
+    }
+
+    /* A link without boot ID (RNG failure, test image) sends nothing. */
+    if (service->session.link_ready) {
+        boot_id = service->session.boot_id;
+    }
+
+    counters.rx_overflows = service->rx_overflows_seen;
+    counters.uart_errors = service->uart_errors_seen;
+    counters.frames_refused = service->frames_refused;
+    counters.replies_dropped = service->replies_dropped;
+
+    robot_telemetry_take(&service->snapshot, service->next_snapshot_id, now_ms,
+                         control, &service->session, left, right, &counters);
+    total = robot_telemetry_format_set(&service->snapshot, boot_id, service->telemetry_text);
+    if (total == 0u) {
+        return;
+    }
+
+    /* All three lines or none: wait for room, never send a part of a set. */
+    if (robot_link_board_tx_free() < total) {
+        service->telemetry_waits = service->telemetry_waits + 1u;
+        return;
+    }
+
+    send_telemetry_lines(service, total);
+    service->telemetry_sent_once = true;
+    service->telemetry_sent_ms = now_ms;
+    service->next_snapshot_id = service->next_snapshot_id + 1u;   /* wraps to 0 */
 }
 
 /* ------------------------------------------------------------------------
@@ -131,12 +250,17 @@ void robot_link_service_init(RobotLinkService *service, const char *boot_id)
     robot_session_inbox_init(&service->inbox);
     robot_session_init(&service->session, boot_id);
 
+    /* The budget window for OFFER/OPENED starts with the first cycle: until
+     * then extra_window_start_ms is 0, and the first check starts a new one
+     * as soon as 1000 ms have passed since tick 0. */
+
     /* The "seen" error counters start at 0. If the board counted errors
      * before this start, the first cycle reports one link loss. That is
      * harmless: no session can be open yet in the first cycle. */
 }
 
 void robot_link_service_cycle(RobotLinkService *service, RobotControl *control,
+                              const RobotEncoder *left, const RobotEncoder *right,
                               uint32_t now_ms)
 {
     uint32_t reply_count;
@@ -149,5 +273,6 @@ void robot_link_service_cycle(RobotLinkService *service, RobotControl *control,
     reply_count = robot_session_cycle(&service->session, &service->inbox, control,
                                       now_ms, service->replies);
 
-    send_replies(service, reply_count);
+    send_replies(service, reply_count, now_ms);
+    send_telemetry(service, control, left, right, now_ms);
 }
