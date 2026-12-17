@@ -548,6 +548,7 @@ class TelemetryMonitor:
         self.boot_changes = 0         # the board restarted (new boot ID)
         self.unavailable_count = 0    # how often the status became unavailable
         self.longest_gap_s = 0.0      # longest time without a complete set
+        self.raw_changes = [RawChange("L"), RawChange("R")]  # raw counter sums per wheel
 
     def add(self, fields, now):
         """Take one STATE/ENC line. Returns the complete set when this line
@@ -588,6 +589,8 @@ class TelemetryMonitor:
         self.collecting_key = None
         self.collecting = {}
         self._set_complete(key, now)
+        self.raw_changes[0].add(telemetry_set["L"])
+        self.raw_changes[1].add(telemetry_set["R"])
         return telemetry_set
 
     def _set_complete(self, key, now):
@@ -624,6 +627,68 @@ class TelemetryMonitor:
         self.unavailable = True
         self.unavailable_count += 1
         return True
+
+
+# Width of each encoder timer counter: left TIM2 is 32-bit, right TIM4 is 16-bit.
+# The raw value wraps around at 2**width.
+RAW_COUNTER_BITS = {"L": 32, "R": 16}
+
+
+class RawChange:
+    """Adds up how far one wheel's raw counter moved while we listened (T040:
+    turn a wheel by hand one turn and read the result).
+
+    It uses raw register values only. Raw values can be read even when the
+    firmware does not trust the position yet (continuity invalid). Two sets
+    are compared only when both have a valid capture. When a set without a
+    valid capture comes in between, the sum is marked as interrupted.
+    """
+
+    def __init__(self, side):
+        self.side = side
+        self.previous_raw = None   # raw value of the last set with a valid capture
+        self.total = 0             # signed counts since the first valid set
+        self.valid_sets = 0
+        self.interrupted = False
+
+    def add(self, encoder):
+        if not encoder["capture_valid"] or encoder["age_ms"] == NO_VALUE:
+            if self.previous_raw is not None:
+                self.interrupted = True
+            return
+        self.valid_sets += 1
+        raw = encoder["raw"]
+        if self.previous_raw is not None:
+            self.total += signed_raw_step(self.previous_raw, raw, RAW_COUNTER_BITS[self.side])
+        self.previous_raw = raw
+
+    def text(self):
+        if self.side == "L":
+            name = "left "
+        else:
+            name = "right"
+        if self.valid_sets < 2:
+            return f"{name}: unknown (fewer than 2 sets with a valid capture)"
+        text = f"{name}: {self.total:+d} counts"
+        if self.side == "R":
+            turns = self.total / RIGHT_COUNTS_PER_REV
+            text += f" (~{turns:+.2f} rev at ~1320 counts/rev)"
+        else:
+            text += " (left scale not set)"
+        if self.interrupted:
+            text += "  INTERRUPTED: some sets had no valid capture, the sum may be wrong"
+        return text
+
+
+def signed_raw_step(previous, current, bits):
+    """Signed step between two raw counter values of a counter with this many
+    bits. Between two sets (100 ms) the wheel moves far less than half the
+    counter range, so the shorter way round is the right one."""
+    modulus = 1 << bits
+    step = (current - previous) % modulus
+    if step >= modulus // 2:
+        step = step - modulus
+    return step
 
 
 def wheel_quality(encoder):
@@ -746,6 +811,9 @@ def log_telemetry_summary(link, monitor):
     link.log(f"Missing snapshot IDs: {monitor.missing_ids}, board restarts seen: "
              f"{monitor.boot_changes}, status unavailable: {monitor.unavailable_count} times, "
              f"longest time without a complete set: {longest_ms:.0f} ms.")
+    link.log("Raw counter change while listening (register values, not a trusted position):")
+    for raw_change in monitor.raw_changes:
+        link.log("  " + raw_change.text())
 
 
 # ---------------------------------------------------------------------------

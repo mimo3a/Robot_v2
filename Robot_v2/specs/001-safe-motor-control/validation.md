@@ -49,7 +49,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T037 | COMPLETE (2026-12-17): Core/Src/robot_telemetry.c (snapshot + three lines), shared line builder robot_line.c, RobotControl.move_seen | Host 187/187 PASS (17 telemetry); ARM normal/g0/fi PASS. Not yet called in firmware (T038). See section T037 |
 | T038 | COMPLETE (2026-12-17; board: status 10 sets/s, link-check 7/7 with telemetry): STATE/ENC L/ENC R every 100 ms from robot_link_service_cycle; ACK first, whole sets only, OFFER/OPENED budget 1000 B/s with telemetry room kept | Host 196/196 PASS; ARM normal/g0/fi PASS. Full board check T040. See section T038 |
 | T039 | COMPLETE (2026-12-17, host only): passive `status` in Tools/motor_bench.py joins STATE/ENC L/ENC R by boot ID + snapshot ID, 200 ms unavailable rule, encoder quality, right scale ~1320, left unknown | Python 42/42 (20 new), host 196/196 PASS. Not yet run on the board (T040). See section T039 |
-| T040–T049 | OPEN | No completion inferred |
+| T040 | OPEN (2026-12-17): host part done (196/196 PASS, Python 47/47); bench tool sums raw counter change per wheel. Board hand-rotation run not done (board not connected) | Left raw is always 0 while LEFT_ENCODER_HARDWARE_VERIFIED=false (main.c); both wheels show raw only while RATE_VERIFIED=false. See section T040 |
+| T041–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1174,6 +1175,35 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T040: telemetry check (in progress) 2026-12-17
+
+Host part: suite 196/196 PASS (telemetry 17, link_service 21, bench tool 1 = Python 47/47).
+Findings from the firmware code (Core/Src/robot_encoder.c, Core/Src/main.c):
+- LEFT_ENCODER_HARDWARE_VERIFIED=false: robot_encoder_sample() returns before it stores the
+  raw value, so ENC L always shows raw 0, capture 0, UNVERIFIED_HARDWARE. The left wheel can
+  not be checked through telemetry until this flag is true. T010 already confirmed the left
+  encoder by hand with the debugger (+1322 per forward turn).
+- RIGHT/LEFT_ENCODER_RATE_VERIFIED=false: continuity is lost at the first sample and stays
+  lost (continuity_lost is never cleared), so delta and position are never valid. Raw values
+  are still stored. Hand rotation is therefore checked with raw values; delta/position wait
+  for the rate proof (T046).
+- The encoder flags are used only by the encoder module and telemetry; motor control does
+  not read them.
+Bench tool: `status` now ends with "Raw counter change while listening" per wheel: sum of
+signed steps between sets with a valid capture (left 32-bit, right 16-bit wrap handled);
+"unknown" with fewer than 2 valid sets, "INTERRUPTED" when a set without capture came in
+between. Right also shows ~rev at ~1320; left "scale not set". 5 new Python tests; rule-break
+check 6 changes, all caught (no wrap, wrong right width, no interrupt mark, no unknown, left
+uses right scale, capture flag ignored).
+Board run: not done yet; no serial port was connected on 2026-12-17.
+Left encoder flag (owner decision 2026-12-17, based on T010): Core/Src/main.c USER CODE PD
+LEFT_ENCODER_HARDWARE_VERIFIED false -> true, comment rewritten. Both RATE_VERIFIED stay false
+(T046). Effect: ENC L stores raw values and shows capture 1, continuity 0, RATE_BOUND (as the
+right wheel). Motor control does not read these flags. ARM builds (build_g0_pair_probe.py
+--profile all): normal 27f5c2ad544e..., g0 d4ebead98880..., fi 2b4057d4995061... all PASS.
+Host tests do not compile main.c (unchanged 196/196). The board must be rebuilt and flashed
+with the normal image (CubeIDE 'Robot_v2 Debug') before the hand-rotation run.
 
 ## T039: passive status in the bench tool 2026-12-17
 

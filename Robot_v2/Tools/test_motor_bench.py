@@ -523,6 +523,61 @@ class EncoderDisplay(unittest.TestCase):
         self.assertEqual(monitor.missing_ids, 0)
 
 
+def raw_set(snap, left_raw, right_raw, left_capture=1):
+    """One set with given raw values; continuity invalid as on the board today."""
+    return [
+        state_line(snap),
+        enc_line(snap, "L", raw=left_raw, capture=left_capture, continuity=0, reason="RATE_BOUND"),
+        enc_line(snap, "R", raw=right_raw, continuity=0, reason="RATE_BOUND"),
+    ]
+
+
+def monitor_after(sets):
+    monitor = motor_bench.TelemetryMonitor(0.0)
+    for one_set in sets:
+        for body in one_set:
+            monitor.add(motor_bench.parse_frame(motor_bench.make_frame(body)), 0.0)
+    return monitor
+
+
+class RawChangeForHandTurns(unittest.TestCase):
+    """T040: turn a wheel by hand, read how far its raw counter moved."""
+
+    def test_one_turn_forward_on_both_wheels(self):
+        # Left counts up (32-bit), right counts down (16-bit) and wraps 0 -> 65535.
+        sets = [raw_set(0, 1000, 500), raw_set(1, 1661, 65376), raw_set(2, 2322, 64716)]
+        left, right = monitor_after(sets).raw_changes
+        self.assertEqual(left.total, 1322)
+        self.assertEqual(right.total, -1320)
+        self.assertIn("+1322 counts (left scale not set)", left.text())
+        self.assertIn("-1320 counts (~-1.00 rev", right.text())
+
+    def test_left_32_bit_wrap(self):
+        sets = [raw_set(0, 4294967290, 0), raw_set(1, 10, 0)]
+        self.assertEqual(monitor_after(sets).raw_changes[0].total, 16)
+
+    def test_set_without_valid_capture_marks_sum_interrupted(self):
+        sets = [raw_set(0, 0, 0), raw_set(1, 0, 0, left_capture=0), raw_set(2, 50, 0)]
+        left = monitor_after(sets).raw_changes[0]
+        self.assertTrue(left.interrupted)
+        self.assertIn("INTERRUPTED", left.text())
+
+    def test_no_valid_capture_is_unknown_not_zero(self):
+        sets = [raw_set(0, 0, 0, left_capture=0), raw_set(1, 0, 0, left_capture=0)]
+        left = monitor_after(sets).raw_changes[0]
+        self.assertIn("unknown", left.text())
+        self.assertNotIn("0 counts", left.text())
+
+    def test_summary_is_printed_by_status(self):
+        timed = []
+        for index, one_set in enumerate([raw_set(0, 0, 0), raw_set(1, 100, 65436)]):
+            for body in one_set:
+                timed.append((0.05 + 0.1 * index, body))
+        _, printed, _ = watch(timed, 0.2)
+        self.assertEqual(len(lines_with(printed, "left : +100 counts")), 1)
+        self.assertEqual(len(lines_with(printed, "right: -100 counts")), 1)
+
+
 SIM = os.environ.get("ROBOT_LINK_SIM", "")
 
 
