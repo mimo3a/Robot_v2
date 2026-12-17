@@ -45,7 +45,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T033 | COMPLETE (2026-12-16, software only): bench link wired into motorTask (robot_link_service.c); blocking status text removed; motorTask stack 2048 B | Host 169/169 PASS; ARM normal/g0/fi PASS. Nothing flashed; no UART traffic, STOP latency or lease measured on the board (T035). See section T033 |
 | T034 | COMPLETE (2026-12-16, software only): Tools/motor_bench.py (status/open/move/stop/self-test), requirements.txt, link simulator Tests/link_sim.c | Host 170/170 PASS (13 Python tests, 2 of them against the real firmware link code in link_sim). Not run against a real board or COM port (T035). See section T034 |
 | T035 | COMPLETE (2026-12-17): host link suites 60/60 (all 170 PASS); board link-check 9/9 PASS (round trip max 40.1 ms, burst 8/8, lease end closes session, reset gives new boot ID) | Electrical STOP/lease/fatal timing on pins not measured (SC-002); UART error and saturation behaviour on the board open. See section T035 |
-| T036–T049 | OPEN | No completion inferred |
+| T036 | COMPLETE (2026-12-17): Tests/test_telemetry.c, 14 cases, interface Core/Inc/robot_telemetry.h | Tests first: red against the empty stub (11 of 14 fail), all 14 green against a throwaway sketch; registered DISABLED until T037/T038. See section T036 |
+| T037–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1170,6 +1171,40 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T036: telemetry tests (written before the code) 2026-12-17
+
+New interface Core/Inc/robot_telemetry.h (portable, no HAL):
+- robot_telemetry_take(): copies control state, session (0 when closed), last sequence,
+  command age and both encoder records into one RobotTelemetrySnapshot value at now_ms.
+- robot_telemetry_format_set(): writes the three lines STATE, ENC L, ENC R (contract
+  order, each with *CRC and LF) into one buffer; NULL boot ID gives 0 bytes and writes
+  nothing, so a part of a set is never produced.
+Longest possible set: STATE 168 + ENC 150 + ENC 150 = 468 bytes (all widest values:
+uint64 session/sequence, INT64_MIN delta/position, READY_DISABLED, CPU_FAULT, DISABLED,
+UNVERIFIED_HARDWARE); with one optional CR per line 471 <= 480. Each line <= 256.
+Longest ACK: well under 210 bytes with CR.
+
+Tests/test_telemetry.c (label telemetry, 14 cases): STATE fields in order; ENC L/R
+independent values and signs; CRC and 256-byte bound per line; same boot ID and snapshot ID
+on all three lines, including 4294967295 and 0 after the wrap; largest set = 468 bytes;
+INT64_MIN/INT64_MAX written in full; no boot ID -> nothing written; ACK <= 210 bytes;
+take copies all values (real control, session and encoder code); a taken snapshot does not
+change when control/session/encoders change later; closed session -> 0/0; command_age
+"none" (4294967295) until a MOVE above 0, then counted from it, MOVE 0 0 does not restart it;
+a 101 ms old sample shows age 101 and keeps its validity flags (the peer decides "stale");
+BRAKE in STATE while ENC still shows the wheels' real delta (BRAKE is not standstill).
+Red first: against Tests/support/telemetry_stub.c 11 of 14 fail; the 3 that pass are
+true for an empty stub too (no boot ID -> nothing, closed session -> 0, ACK bound of the
+existing T033 code). Against a throwaway sketch (scratchpad only, not in the project) all
+14 pass, so the expectations can be met. The cases are registered with DISABLED TRUE, so
+CTest shows "Not Run (Disabled)" instead of failing; T037/T038 replace the stub with
+Core/Src/robot_telemetry.c and remove DISABLED.
+Not here: "status unavailable after 200 ms without a complete set" is a rule for the bench
+computer (T039, Python); no torn 64-bit values between tasks needs the board lock (T037)
+and a board check (T040). command_age needs a new "last nonzero MOVE" record in
+RobotControl (T037); lease_accepted_ms alone cannot tell "never" from "at tick 0".
+Host: 170 tests PASS, 14 telemetry Not Run (Disabled).
 
 ## T035: link checks on the board 2026-12-17
 

@@ -53,6 +53,16 @@ add_executable(link_service_tests test_link_service.c support/fake_link_board.c
 target_include_directories(link_service_tests PRIVATE support ../Core/Inc)
 target_link_libraries(link_service_tests PRIVATE fake_robot_hw)
 
+# Telemetry (T036). Tests written before the code: until T037/T038 they are
+# built against support/telemetry_stub.c and every case fails, so the cases
+# are registered as DISABLED (CTest shows them as "Not Run", not as passed).
+add_executable(telemetry_tests test_telemetry.c support/telemetry_stub.c support/fake_link_board.c
+    "${ROBOT_CONTROL_TEST_ADAPTER}" support/hardware_test_adapter.c
+    ../Core/Src/robot_hardware.c ../Core/Src/robot_control.c ../Core/Src/robot_link.c
+    ../Core/Src/robot_session.c ../Core/Src/robot_link_service.c ../Core/Src/robot_encoder.c)
+target_include_directories(telemetry_tests PRIVATE support ../Core/Inc)
+target_link_libraries(telemetry_tests PRIVATE fake_robot_hw)
+
 # Link simulator (T034): real link code on the PC for the bench tool tests.
 add_executable(link_sim link_sim.c support/fake_link_board.c
     "${ROBOT_CONTROL_TEST_ADAPTER}" support/hardware_test_adapter.c
@@ -119,7 +129,7 @@ foreach(target link_session_tests control_move_tests)
     target_link_libraries(${target} PRIVATE fake_robot_hw)
 endforeach()
 
-foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests link_service_tests link_sim g0_probe_tests
+foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests link_service_tests link_sim telemetry_tests g0_probe_tests
                fault_injection_tests link_framing_tests link_buffer_tests
                link_session_tests control_move_tests)
     if(MSVC)
@@ -233,6 +243,14 @@ foreach(case hello_gets_offer open_move_stop bad_crc_ignored frame_over_two_cycl
              fifth_frame_refused largest_numbers_in_text)
     add_test(NAME service_${case} COMMAND link_service_tests ${case})
     set_tests_properties(service_${case} PROPERTIES LABELS "link_service")
+endforeach()
+
+foreach(case state_line_fields encoder_lines_independent lines_have_crc
+             snapshot_id_groups_lines largest_set_fits int64_extremes no_boot_id_no_lines
+             ack_fits_bound take_copies_values snapshot_is_a_copy closed_session_is_zero
+             command_age_after_move stale_sample_shows_real_age brake_is_not_standstill)
+    add_test(NAME telemetry_${case} COMMAND telemetry_tests ${case})
+    set_tests_properties(telemetry_${case} PROPERTIES LABELS "telemetry" DISABLED TRUE)
 endforeach()
 
 # Bench tool tests (T034), in Python. They also talk to link_sim.
