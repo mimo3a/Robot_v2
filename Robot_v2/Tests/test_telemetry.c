@@ -9,7 +9,7 @@
  *   set       - the three text lines made from one snapshot.
  *   boot ID   - random 32-digit number the MCU makes at every start.
  *
- * Written before the code (T037 copies the values, T038 writes the lines).
+ * Written before the code (T036); the code is Core/Src/robot_telemetry.c (T037).
  * Every test case is a function that returns 0 when it passes.
  *
  * What is NOT tested here, and where it is:
@@ -19,6 +19,7 @@
  *     two tasks on the board; T037 adds the lock and T040 checks it there.
  */
 #include "control_test_adapter.h"
+#include "robot_line.h"
 #include "robot_link_service.h"
 #include "robot_telemetry.h"
 
@@ -44,6 +45,7 @@ static RobotSession session;
 static RobotEncoder left_encoder;
 static RobotEncoder right_encoder;
 static RobotTelemetrySnapshot snapshot;
+static RobotTelemetryCounters counters;
 static char set_text[ROBOT_TELEMETRY_SET_MAX_BYTES + 1u];
 
 /* The three lines of one set, each without its '\n', as separate strings. */
@@ -63,12 +65,13 @@ static void start(void)
     robot_encoder_init(&left_encoder, 32u, 1, true, true);
     robot_encoder_init(&right_encoder, 16u, -1, true, true);
     memset(&snapshot, 0, sizeof(snapshot));
+    memset(&counters, 0, sizeof(counters));
 }
 
 static void take(uint32_t snapshot_id, uint32_t now_ms)
 {
     robot_telemetry_take(&snapshot, snapshot_id, now_ms, &rig.control, &session,
-                         &left_encoder, &right_encoder);
+                         &left_encoder, &right_encoder, &counters);
 }
 
 /* Format the snapshot and split the result into three lines.
@@ -557,6 +560,60 @@ static int brake_is_not_standstill(void)
     return 0;
 }
 
+/* A MOVE at tick 0 still counts: "never" is not the same as "at time 0". */
+static int command_age_from_tick_zero(void)
+{
+    RobotDriveDemand drive = {20, 0};
+
+    start();
+    CHECK(robot_control_move(&rig.control, drive, 0u) == ROBOT_CONTROL_ACCEPTED);
+    take(1u, 30u);
+    CHECK(snapshot.command_age_ms == 30u);
+    return 0;
+}
+
+/* The line builder never writes past its room: a line that does not fit
+ * gives 0, so it is never sent. Real telemetry lines are far shorter than
+ * 256 bytes, so this is checked here with a small room of 12 bytes. */
+static int line_too_long_gives_zero(void)
+{
+    char out[64];
+    RobotLine line;
+
+    memset(out, 'x', sizeof(out));
+    robot_line_start(&line, out, 12u);
+    robot_line_add_text(&line, "V1");
+    robot_line_add_field(&line, "STATE");
+    CHECK(robot_line_finish(&line) == 0u);   /* "V1 STATE*" + 8 + LF = 18 > 12 */
+    for (size_t i = 12u; i < sizeof(out); ++i) {
+        CHECK(out[i] == 'x');                  /* nothing written past the room */
+    }
+
+    robot_line_start(&line, out, 18u);
+    robot_line_add_text(&line, "V1");
+    robot_line_add_field(&line, "STATE");
+    CHECK(robot_line_finish(&line) == 18u);  /* exactly fits */
+    return 0;
+}
+
+/* The link error counters are copied into the snapshot. */
+static int counters_copied(void)
+{
+    start();
+    counters.rx_overflows = 1u;
+    counters.uart_errors = 2u;
+    counters.frames_refused = 3u;
+    counters.replies_dropped = 4294967295u;
+
+    take(1u, 1000u);
+
+    CHECK(snapshot.counters.rx_overflows == 1u);
+    CHECK(snapshot.counters.uart_errors == 2u);
+    CHECK(snapshot.counters.frames_refused == 3u);
+    CHECK(snapshot.counters.replies_dropped == 4294967295u);
+    return 0;
+}
+
 /* ------------------------------------------------------------------------
  * Case table
  * ------------------------------------------------------------------------ */
@@ -581,6 +638,9 @@ static const TestCase test_cases[] = {
     {"command_age_after_move", command_age_after_move},
     {"stale_sample_shows_real_age", stale_sample_shows_real_age},
     {"brake_is_not_standstill", brake_is_not_standstill},
+    {"command_age_from_tick_zero", command_age_from_tick_zero},
+    {"counters_copied", counters_copied},
+    {"line_too_long_gives_zero", line_too_long_gives_zero},
 };
 
 int main(int argc, char **argv)

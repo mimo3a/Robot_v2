@@ -18,6 +18,12 @@
  *   2. robot_telemetry_format_set() writes the three lines from that copy.
  *      Formatting never reads live data, so it may run outside any lock.
  *
+ * Who may call robot_telemetry_take(): only motorTask. It is the one task that
+ * changes control, session, link counters and both encoders, so nothing can
+ * change them halfway through the copy. That is why no lock is needed and
+ * no 64-bit value can be read half old, half new. If a snapshot is ever
+ * taken from another task or an interrupt, a lock must be added first.
+ *
  * Portable code: no HAL, no registers. Tested on the PC (Tests/test_telemetry.c).
  * State is the requested electrical state. BRAKE does not mean the wheels
  * stand still, and a valid encoder does not prove a healthy cable.
@@ -54,6 +60,15 @@ typedef struct {
     RobotEncoderReason reason;
 } RobotTelemetryWheel;
 
+/* Link error counters, as the link service counts them. Not part of the
+ * three telemetry lines; kept in the snapshot for diagnostics. */
+typedef struct {
+    uint32_t rx_overflows;     /* received bytes lost because the RX queue was full */
+    uint32_t uart_errors;      /* UART noise, framing and overrun errors */
+    uint32_t frames_refused;   /* frames refused because the inbox was full */
+    uint32_t replies_dropped;  /* replies lost because the TX queue was full */
+} RobotTelemetryCounters;
+
 /* One complete report, copied by value. */
 typedef struct {
     uint32_t snapshot_id;      /* goes up by 1 per report; wraps from 4294967295 to 0 */
@@ -64,18 +79,21 @@ typedef struct {
     RobotActuatorPair outputs; /* requested percent and mode per wheel */
     uint32_t command_age_ms;   /* ROBOT_TELEMETRY_NO_COMMAND_AGE = none */
     RobotTelemetryWheel wheel[ROBOT_WHEEL_COUNT];
+    RobotTelemetryCounters counters;
 } RobotTelemetrySnapshot;
 
 /* Copy everything into *out at time now_ms. All pointers must be valid.
  * A closed session gives session 0 and last_sequence 0. */
 void robot_telemetry_take(RobotTelemetrySnapshot *out, uint32_t snapshot_id, uint32_t now_ms,
                           const RobotControl *control, const RobotSession *session,
-                          const RobotEncoder *left, const RobotEncoder *right);
+                          const RobotEncoder *left, const RobotEncoder *right,
+                          const RobotTelemetryCounters *counters);
 
 /* Write the three lines (STATE, ENC L, ENC R), each with '*', CRC and '\n',
  * one after another into out. Returns the total number of bytes, or 0 when
- * boot_id is NULL (a link without boot ID sends no telemetry). Never writes a
- * part of a set. */
+ * boot_id is NULL (a link without boot ID sends no telemetry) or when a line
+ * does not fit. With 0 the content of out is not valid and must not be sent,
+ * so a part of a set is never sent. */
 size_t robot_telemetry_format_set(const RobotTelemetrySnapshot *snapshot, const char *boot_id,
                                   char out[ROBOT_TELEMETRY_SET_MAX_BYTES]);
 

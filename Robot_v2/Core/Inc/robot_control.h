@@ -38,6 +38,12 @@ typedef struct {
     RobotActuatorPair outputs;
     RobotFaultReason reason;
     uint32_t lease_accepted_ms; /* HAL_GetTick() snapshot when DRIVE was accepted. */
+
+    /* For telemetry (T037): true after the first accepted MOVE with a speed
+     * above 0 since start. Then lease_accepted_ms is the time of the last such
+     * MOVE. Needed because a time of 0 alone cannot tell "never" from "at
+     * tick 0". MOVE 0 0 changes neither. */
+    bool move_seen;
 } RobotControl;
 
 typedef enum {

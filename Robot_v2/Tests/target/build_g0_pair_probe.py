@@ -63,7 +63,8 @@ def build(profile, tools):
                 raise RuntimeError(f'Cannot resolve one project source for {obj}')
             sources.add(existing[0])
         for name in ('robot_control', 'robot_hardware', 'robot_hw_stm32', 'robot_encoder',
-                     'robot_link', 'robot_link_stm32', 'robot_session', 'robot_link_service'):
+                     'robot_link', 'robot_link_stm32', 'robot_session', 'robot_link_service',
+                     'robot_line', 'robot_telemetry'):
             sources.add(ROOT / f'Core/Src/{name}.c')
         probe = profile in {'g0', 'fi'}
         fault_inject = profile == 'fi'
@@ -88,7 +89,7 @@ def build(profile, tools):
                 options = ['-std=gnu11', '-Wall', '-fstack-usage']
                 if source.name in {'main.c', 'robot_control.c', 'robot_hardware.c',
                                    'robot_hw_stm32.c', 'robot_encoder.c', 'robot_g0_pair_probe.c',
-                                   'robot_link.c', 'robot_link_stm32.c', 'robot_session.c', 'robot_link_service.c',
+                                   'robot_link.c', 'robot_link_stm32.c', 'robot_session.c', 'robot_link_service.c', 'robot_line.c', 'robot_telemetry.c',
                                    'robot_fault_injection.c', 'robot_fault_injection_stm32.c'}:
                     options += ['-Wextra', '-Werror']
             run([compiler, *flags, *options, '-c', source, '-o', obj])

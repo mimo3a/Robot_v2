@@ -46,7 +46,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T034 | COMPLETE (2026-12-16, software only): Tools/motor_bench.py (status/open/move/stop/self-test), requirements.txt, link simulator Tests/link_sim.c | Host 170/170 PASS (13 Python tests, 2 of them against the real firmware link code in link_sim). Not run against a real board or COM port (T035). See section T034 |
 | T035 | COMPLETE (2026-12-17): host link suites 60/60 (all 170 PASS); board link-check 9/9 PASS (round trip max 40.1 ms, burst 8/8, lease end closes session, reset gives new boot ID) | Electrical STOP/lease/fatal timing on pins not measured (SC-002); UART error and saturation behaviour on the board open. See section T035 |
 | T036 | COMPLETE (2026-12-17): Tests/test_telemetry.c, 14 cases, interface Core/Inc/robot_telemetry.h | Tests first: red against the empty stub (11 of 14 fail), all 14 green against a throwaway sketch; registered DISABLED until T037/T038. See section T036 |
-| T037–T049 | OPEN | No completion inferred |
+| T037 | COMPLETE (2026-12-17): Core/Src/robot_telemetry.c (snapshot + three lines), shared line builder robot_line.c, RobotControl.move_seen | Host 187/187 PASS (17 telemetry); ARM normal/g0/fi PASS. Not yet called in firmware (T038). See section T037 |
+| T038–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1171,6 +1172,44 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T037: telemetry snapshot code 2026-12-17
+
+Core/Src/robot_telemetry.c (portable, no HAL):
+- robot_telemetry_take(): plain value copy of control state and reason, both wheels'
+  requested percent and mode, session and last sequence (0/0 when the session is closed),
+  command age, both encoder records (raw, delta, position, age, capture/continuity flags,
+  reason) and the link error counters (RX overflows, UART errors, refused frames, dropped
+  replies; kept in the snapshot, not in the three lines).
+- robot_telemetry_format_set(): STATE, ENC L, ENC R with CRC; 0 when there is no boot ID
+  or a line does not fit, so a part of a set is never sent.
+Synchronisation decision: no lock. Control, session, link counters and both encoders are
+all changed only by motorTask, and the snapshot will be taken by motorTask itself (T038), so
+nothing can change them during the copy and no 64-bit value can tear. Formatting reads only
+the copy. The header states this rule; a snapshot from another task or an interrupt would
+need a lock first. Positions since boot and the continuity flag stay separate fields.
+Plan deviation: the snapshot API lives in robot_telemetry.c/.h, not in robot_control.c,
+because it combines control, session, link and encoders; robot_control only got the flag
+move_seen (true after the first MOVE above 0; command age = now - lease_accepted_ms).
+A separate last_move_ms field was tried first and removed: it always equalled
+lease_accepted_ms (a rule-break test could not tell them apart).
+Shared line builder Core/Src/robot_line.c (+ .h): the T033 reply code moved there from
+robot_link_service.c (same output; all link service and bench tests still pass), plus a
+signed int64 writer that handles INT64_MIN. The T036 stub Tests/support/telemetry_stub.c
+is deleted; the telemetry cases are no longer DISABLED.
+Tests: test_telemetry.c now 17 cases (+ MOVE at tick 0 still counts, counters copied, line
+builder gives 0 and writes nothing past its room when a line does not fit).
+Rule-break check, 13 changes: closed session keeps numbers (1 test), wheels swapped (1),
+counters not copied (1), delta written unsigned (2), right line says L (1), no boot ID check
+(1), reason missing in STATE (3), INT64_MIN wrong (4), move_seen never set (3), MOVE 0 0
+restarts age (1), no "line full" check (1, after the new test), age from lease time (removed
+field, see above). Sources restored and compared.
+Results: host 187/187 PASS; ARM normal 5bcf285aca2f..., g0 c460f498e6c3..., fi 56a30c72e913...
+all PASS (-Wextra -Werror for robot_line.c and robot_telemetry.c). Stack (-fstack-usage):
+robot_telemetry_format_set 48 + write_state_line 80 + robot_line_add_signed 48 +
+add_digits 64 + add_char 16, about 260 B deepest; take 32 + copy_wheel 24.
+Not done here (T038): calling take/format every 100 ms in motorTask, TX budget and priority,
+board check. CubeIDE: run Project -> Build once so Debug/ knows the two new .c files.
 
 ## T036: telemetry tests (written before the code) 2026-12-17
 

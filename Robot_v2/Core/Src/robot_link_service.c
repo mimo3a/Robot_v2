@@ -1,5 +1,6 @@
 #include "robot_link_service.h"
 
+#include "robot_line.h"
 #include "robot_link_stm32.h"
 
 #include <string.h>
@@ -8,149 +9,44 @@
  * cycle. Portable code: the UART is reached only through robot_link_stm32.h. */
 
 /* ------------------------------------------------------------------------
- * Writing a reply as text
- *
- * The line is built step by step into out[]. Each step checks that there is
- * room left, so a line can never be longer than ROBOT_LINK_MAX_WIRE_BYTES.
- * snprintf() is not used: the small C library on the board (newlib-nano)
- * does not print 64-bit numbers by default.
+ * Writing a reply as text (with the shared line builder, robot_line.c)
  * ------------------------------------------------------------------------ */
-
-typedef struct {
-    char *out;
-    size_t length;
-    bool full; /* true after a step did not fit */
-} LineBuilder;
-
-/* Add one character. */
-static void add_char(LineBuilder *line, char c)
-{
-    if (line->length >= ROBOT_LINK_MAX_WIRE_BYTES) {
-        line->full = true;
-        return;
-    }
-    line->out[line->length] = c;
-    line->length = line->length + 1u;
-}
-
-/* Add a '\0'-terminated text. */
-static void add_text(LineBuilder *line, const char *text)
-{
-    size_t i = 0u;
-    while (text[i] != '\0') {
-        add_char(line, text[i]);
-        i = i + 1u;
-    }
-}
-
-/* Add a space and then the text (one field). */
-static void add_field(LineBuilder *line, const char *text)
-{
-    add_char(line, ' ');
-    add_text(line, text);
-}
-
-/* Add a space and then a number in decimal, for example " 42".
- * The digits are made from the last one to the first one, then added
- * in the right order. uint64 has at most 20 digits. */
-static void add_number_field(LineBuilder *line, uint64_t value)
-{
-    char digits[20];
-    size_t count = 0u;
-
-    do {
-        uint64_t digit = value % 10u;
-        digits[count] = (char)('0' + (char)digit);
-        count = count + 1u;
-        value = value / 10u;
-    } while (value != 0u);
-
-    add_char(line, ' ');
-    while (count > 0u) {
-        count = count - 1u;
-        add_char(line, digits[count]);
-    }
-}
-
-/* Add '*', the CRC-32 of everything written so far as 8 uppercase hex
- * digits, and the final LF (line feed). */
-static void add_crc_and_end(LineBuilder *line)
-{
-    static const char hex[] = "0123456789ABCDEF";
-    uint32_t crc = robot_link_crc32(line->out, line->length);
-    int shift;
-
-    add_char(line, '*');
-    for (shift = 28; shift >= 0; shift = shift - 4) {
-        uint32_t nibble = (crc >> (uint32_t)shift) & 0xFu;
-        add_char(line, hex[nibble]);
-    }
-    add_char(line, '\n');
-}
-
-/* Name of a control state, as data-model.md writes it. */
-static const char *state_name(RobotControlState state)
-{
-    switch (state) {
-    case ROBOT_CONTROL_INIT_DISABLED:
-        return "INIT_DISABLED";
-    case ROBOT_CONTROL_READY_DISABLED:
-        return "READY_DISABLED";
-    case ROBOT_CONTROL_DRIVE:
-        return "DRIVE";
-    case ROBOT_CONTROL_BRAKE:
-        return "BRAKE";
-    case ROBOT_CONTROL_LINK_DISABLED:
-        return "LINK_DISABLED";
-    case ROBOT_CONTROL_FAULT_DISABLED:
-    default:
-        return "FAULT_DISABLED";
-    }
-}
 
 size_t robot_link_service_format_reply(const RobotSessionReply *reply,
                                        char out[ROBOT_LINK_MAX_WIRE_BYTES])
 {
-    LineBuilder line;
+    RobotLine line;
 
-    line.out = out;
-    line.length = 0u;
-    line.full = false;
-
-    add_text(&line, "V1");
+    robot_line_start(&line, out, ROBOT_LINK_MAX_WIRE_BYTES);
+    robot_line_add_text(&line, "V1");
 
     switch (reply->kind) {
     case ROBOT_SESSION_REPLY_OFFER:
         /* V1 OFFER <boot_id> <peer_id> <open_ticket> */
-        add_field(&line, "OFFER");
-        add_field(&line, reply->boot_id);
-        add_field(&line, reply->peer_id);
-        add_number_field(&line, reply->open_ticket);
+        robot_line_add_field(&line, "OFFER");
+        robot_line_add_field(&line, reply->boot_id);
+        robot_line_add_field(&line, reply->peer_id);
+        robot_line_add_unsigned(&line, reply->open_ticket);
         break;
     case ROBOT_SESSION_REPLY_OPENED:
         /* V1 OPENED <boot_id> <peer_id> <session> */
-        add_field(&line, "OPENED");
-        add_field(&line, reply->boot_id);
-        add_field(&line, reply->peer_id);
-        add_number_field(&line, reply->session);
+        robot_line_add_field(&line, "OPENED");
+        robot_line_add_field(&line, reply->boot_id);
+        robot_line_add_field(&line, reply->peer_id);
+        robot_line_add_unsigned(&line, reply->session);
         break;
     case ROBOT_SESSION_REPLY_ACK:
     default:
         /* V1 ACK <boot_id> <session> <seq> <state> */
-        add_field(&line, "ACK");
-        add_field(&line, reply->boot_id);
-        add_number_field(&line, reply->session);
-        add_number_field(&line, reply->sequence);
-        add_field(&line, state_name(reply->state));
+        robot_line_add_field(&line, "ACK");
+        robot_line_add_field(&line, reply->boot_id);
+        robot_line_add_unsigned(&line, reply->session);
+        robot_line_add_unsigned(&line, reply->sequence);
+        robot_line_add_field(&line, robot_line_state_name(reply->state));
         break;
     }
 
-    add_crc_and_end(&line);
-
-    if (line.full) {
-        return 0u;
-    }
-    return line.length;
+    return robot_line_finish(&line);
 }
 
 /* ------------------------------------------------------------------------

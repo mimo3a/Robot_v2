@@ -169,6 +169,9 @@ RobotControlResult robot_control_move(RobotControl *control, RobotDriveDemand de
         /* The 500 ms lease starts now, at the accepting control cycle. */
         control->state = ROBOT_CONTROL_DRIVE;
         control->lease_accepted_ms = now_ms;
+
+        /* Telemetry counts the command age from lease_accepted_ms from now on. */
+        control->move_seen = true;
     }
     return ROBOT_CONTROL_ACCEPTED;
 }
