@@ -146,7 +146,7 @@
 - [X] T032 [US2] Завершить направление/duty адаптер в Robot_v2/Core/Src/robot_hardware.c и Robot_v2/Tests/test_hw_drive.c: independent signs, zero inactive direction, ARR+1 для true100% где представимо, nonblocking committed-output transition и no overlap; software pair acceptance не означает physical simultaneous update, skew проверять по D-SKEW.
 - [X] T033 [US2] Интегрировать MOVE dispatch в Robot_v2/Core/Src/main.c только после полного T029–T032 и software checkpoint T025; response/начало brake <=100 ms, lease500/disable600, normal LEFT_MOTOR_TEST=0, без raw blocking printf на link; отсутствие силового допуска не обходить тестовой production-командой.
 - [X] T034 [US2] Реализовать Robot_v2/Tools/motor_bench.py и Robot_v2/Tools/requirements.txt: passive status без захвата сеанса, OPEN/ACK, move с явной duration и обновлением 10 Hz, STOP/observe и bounded errors; отправлять только самую новую команду, не копить очередь MOVE; self-test/fault hooks только в безопасной test-конфигурации.
-- [ ] T035 [US2] Выполнить host framing/session/move suites и доступные G0 UART/output probes; записать отсутствие automatic restart, реальные MOVE->ACK round-trip/queue bounds и ограничения доступа в Robot_v2/specs/001-safe-motor-control/validation.md; документация о наличии протокола не заменяет эти тесты.
+- [X] T035 [US2] Выполнить host framing/session/move suites и доступные G0 UART/output probes; записать отсутствие automatic restart, реальные MOVE->ACK round-trip/queue bounds и ограничения доступа в Robot_v2/specs/001-safe-motor-control/validation.md; документация о наличии протокола не заменяет эти тесты.
 
 ## Фаза 6 — Телеметрия и достоверность (US4, P2, завершение)
 

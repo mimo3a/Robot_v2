@@ -168,6 +168,145 @@ class ToolBehaviour(unittest.TestCase):
              "--duration-ms", str(motor_bench.MAX_DURATION_MS + 1)]), 2)
 
 
+class FakeClock:
+    """Pretend time. sleep() moves it forward at once, so tests run fast."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class LeaseBoard(FakeBoard):
+    """FakeBoard plus the 500 ms lease and a reset button, in pretend time.
+
+    Broken boards for the tests:
+      keeps_driving=True    never ends the lease;
+      skip_number=N         gives no ACK for the N-th MOVE 0 0 (only that one);
+      extra_ack=True        also sends an ACK for a number nobody sent.
+    """
+
+    def __init__(self, clock, keeps_driving=False, skip_number=0, extra_ack=False):
+        super().__init__()
+        self.clock = clock
+        self.keeps_driving = keeps_driving
+        self.skip_number = skip_number
+        self.extra_ack = extra_ack
+        self.zero_moves = 0
+        self.boot = BOOT
+        self.session = 0
+        self.session_open = False
+        self.driving = False
+        self.last_move = 0.0
+
+    def forget_session_only(self, _prompt=""):
+        """A wrong reset: the session closes, but the boot ID stays the same."""
+        self.session_open = False
+        self.driving = False
+
+    def press_reset(self, _prompt=""):
+        self.boot = "FEDCBA9876543210FEDCBA9876543210"
+        self.session_open = False
+        self.driving = False
+
+    def _lease_check(self):
+        if self.keeps_driving or not self.driving:
+            return
+        if self.clock.now - self.last_move >= 0.5:
+            self.driving = False
+            self.session_open = False
+
+    def _answer(self, fields):
+        self._lease_check()
+        name = fields[1]
+        if name == "HELLO":
+            self._reply(f"V1 OFFER {self.boot} {fields[2]} {self.next_ticket}")
+        elif name == "OPEN" and fields[2] == self.boot:
+            self.session += 1
+            self.session_open = True
+            self._reply(f"V1 OPENED {self.boot} {fields[3]} {self.session}")
+        elif name in ("MOVE", "STOP"):
+            if not self.session_open or fields[2] != self.boot:
+                return
+            if name == "STOP":
+                state = "BRAKE"
+                self.driving = False
+            elif fields[5] == "0" and fields[6] == "0":
+                state = "READY_DISABLED"
+                self.driving = False
+                self.zero_moves += 1
+                if self.zero_moves == self.skip_number:
+                    return
+                if self.extra_ack:
+                    self._reply(f"V1 ACK {self.boot} {self.session} 999999 READY_DISABLED")
+            else:
+                state = "DRIVE"
+                self.driving = True
+                self.last_move = self.clock.now
+            self._reply(f"V1 ACK {self.boot} {self.session} {fields[4]} {state}")
+
+
+def timed_link(port, fake_clock):
+    return motor_bench.BenchLink(port, clock=fake_clock.clock, sleep=fake_clock.sleep,
+                                 log=lambda text: None)
+
+
+class LinkCheck(unittest.TestCase):
+
+    def test_honest_board_passes(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock)
+        link = timed_link(board, fake_clock)
+        self.assertTrue(motor_bench.run_link_check(link, with_reset=False))
+        self.assertEqual(board.names()[-1], "STOP")
+
+    def test_reset_check_passes(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock)
+        link = timed_link(board, fake_clock)
+        self.assertTrue(motor_bench.run_link_check(link, with_reset=True, ask=board.press_reset))
+
+    def test_board_that_keeps_driving_fails(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock, keeps_driving=True)
+        link = timed_link(board, fake_clock)
+        self.assertFalse(motor_bench.run_link_check(link, with_reset=False))
+        self.assertEqual(board.names()[-1], "STOP")
+
+    def test_board_without_reset_fails_reset_check(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock)
+        link = timed_link(board, fake_clock)
+        nothing_pressed = lambda prompt: None
+        self.assertFalse(motor_bench.run_link_check(link, with_reset=True, ask=nothing_pressed))
+
+    def test_same_boot_id_after_reset_fails(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock)
+        link = timed_link(board, fake_clock)
+        self.assertFalse(motor_bench.run_link_check(
+            link, with_reset=True, ask=board.forget_session_only))
+
+    def test_missing_acks_fail(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock, skip_number=5)
+        link = timed_link(board, fake_clock)
+        self.assertFalse(motor_bench.run_link_check(link, with_reset=False))
+
+    def test_ack_for_unsent_number_fails(self):
+        fake_clock = FakeClock()
+        board = LeaseBoard(fake_clock, extra_ack=True)
+        link = timed_link(board, fake_clock)
+        self.assertFalse(motor_bench.run_link_check(link, with_reset=False))
+
+    def test_needs_no_motor_power_flag(self):
+        self.assertEqual(motor_bench.main(["--port", "NO_PORT", "link-check"]), 2)
+
+
 SIM = os.environ.get("ROBOT_LINK_SIM", "")
 
 
@@ -183,6 +322,16 @@ class AgainstFirmwareCode(unittest.TestCase):
 
     def test_self_test_passes(self):
         self.assertTrue(motor_bench.run_self_test(self.link))
+
+    def test_round_trip_and_burst(self):
+        # The lease part cannot run here: simulator time moves only per line.
+        results = []
+        def check(name, passed):
+            results.append((name, passed))
+        self.link.open_session()
+        motor_bench.check_round_trip(self.link, check)
+        motor_bench.check_burst(self.link, check)
+        self.assertEqual([passed for _, passed in results], [True, True, True], results)
 
     def test_move_then_stop(self):
         self.link.open_session()

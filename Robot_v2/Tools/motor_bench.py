@@ -12,12 +12,18 @@ Commands:
   stop       Opens a session and sends STOP (BRAKE), then listens.
   self-test  Protocol checks. Needs --no-motor-power: run it only with the
              motor power removed. It sends no MOVE with a speed above 0.
+  link-check Link measurements for T035. Needs --no-motor-power. Times 50
+             MOVE 0 0 round trips, sends a burst of 8 frames, checks the 500 ms
+             lease with MOVE 10 0 (left wheel; EN and PWM pins switch on, so
+             the motor power must be off) and, with --with-reset, a board
+             reset. Ends with STOP.
 
 Examples (COM7 is an example; use your adapter's port):
   python Robot_v2/Tools/motor_bench.py --port COM7 status
   python Robot_v2/Tools/motor_bench.py --port COM7 move --left 10 --right 0 --duration-ms 1000
   python Robot_v2/Tools/motor_bench.py --port COM7 stop --observe-ms 2000
   python Robot_v2/Tools/motor_bench.py --port COM7 self-test --no-motor-power
+  python Robot_v2/Tools/motor_bench.py --port COM7 link-check --no-motor-power --with-reset
 
 Instead of --port, --sim PATH runs the link simulator (Tests/link_sim.c,
 real firmware code on the PC). Then no board is needed.
@@ -514,6 +520,146 @@ def run_self_test(link):
 
 
 # ---------------------------------------------------------------------------
+# link-check (T035): link measurements on the real board
+# ---------------------------------------------------------------------------
+
+ROUND_TRIP_COUNT = 50         # how many MOVE 0 0 frames are timed
+ROUND_TRIP_LIMIT_MS = 100.0   # FR-004: a valid command takes effect within 100 ms
+BURST_COUNT = 8               # MOVE frames sent at once, without waiting for ACKs
+CHECK_SPEED = 10              # percent, left wheel only; the motor power must be off
+LEASE_KEPT_WAIT_S = 0.400     # shorter than the 500 ms lease: the session must live on
+LEASE_ENDED_WAIT_S = 0.700    # longer than 500 ms + one 10 ms cycle + UART time
+
+
+def collect_acks(link, timeout_s):
+    """All ACKs of the current session that arrive until none comes for timeout_s.
+    Returns a list of (sequence, state)."""
+    acks = []
+
+    def is_session_ack(fields):
+        return (len(fields) == 6 and fields[0] == "V1" and fields[1] == "ACK"
+                and fields[2] == link.boot_id and fields[3] == str(link.session))
+
+    while True:
+        ack = link.wait_for(is_session_ack, timeout_s)
+        if ack is None:
+            return acks
+        acks.append((int(ack[4]), ack[5]))
+
+
+def check_round_trip(link, check):
+    """Time MOVE 0 0 -> ACK many times. The time includes the USB adapter."""
+    times_ms = []
+    missing = 0
+    for _ in range(ROUND_TRIP_COUNT):
+        started = link.clock()
+        state = link.move(0, 0)
+        if state is None:
+            missing += 1
+            continue
+        times_ms.append((link.clock() - started) * 1000.0)
+        link.sleep(0.020)  # a short pause, so every MOVE is a separate cycle
+
+    if not times_ms:
+        check("MOVE 0 0 -> ACK round trip (no ACK at all)", False)
+        return
+    times_ms.sort()
+    fastest = times_ms[0]
+    middle = times_ms[len(times_ms) // 2]
+    slowest = times_ms[-1]
+    link.log(f"  round trip over {len(times_ms)} ACKs: min {fastest:.1f} ms, "
+             f"median {middle:.1f} ms, max {slowest:.1f} ms, missing {missing}")
+    passed = missing == 0 and slowest <= ROUND_TRIP_LIMIT_MS
+    check(f"all {ROUND_TRIP_COUNT} MOVE 0 0 got ACK within {ROUND_TRIP_LIMIT_MS:.0f} ms", passed)
+
+
+def check_burst(link, check):
+    """Send several MOVE 0 0 at once. The board may refuse some (its inbox has
+    4 places per 10 ms cycle), but it must stay healthy: every ACK belongs to
+    a number we sent, numbers only go up, and the link works afterwards."""
+    sent = []
+    for _ in range(BURST_COUNT):
+        sequence = link._take_sequence()
+        link.send(f"V1 MOVE {link.boot_id} {link.session} {sequence} 0 0")
+        sent.append(sequence)
+
+    acks = collect_acks(link, REPLY_TIMEOUT_S)
+    numbers = [sequence for sequence, _ in acks]
+    link.log(f"  burst: sent {BURST_COUNT}, ACK for {len(acks)}: {numbers}")
+
+    only_sent_numbers = all(number in sent for number in numbers)
+    rising = numbers == sorted(set(numbers))
+    right_state = all(state == "READY_DISABLED" for _, state in acks)
+    check("burst: ACKs only for sent numbers, rising, state READY_DISABLED",
+          len(acks) > 0 and only_sent_numbers and rising and right_state)
+    check("link works after the burst (MOVE 0 0 -> READY_DISABLED)",
+          link.move(0, 0) == "READY_DISABLED")
+
+
+def check_lease(link, check):
+    """The 500 ms lease. Needs a speed above 0, so the motor power must be off."""
+    check(f"MOVE {CHECK_SPEED} 0 -> ACK DRIVE", link.move(CHECK_SPEED, 0) == "DRIVE")
+
+    link.sleep(LEASE_KEPT_WAIT_S)
+    check(f"after {LEASE_KEPT_WAIT_S * 1000:.0f} ms the session still takes MOVE (DRIVE)",
+          link.move(CHECK_SPEED, 0) == "DRIVE")
+
+    # Now send nothing. The board must end DRIVE and close the session itself.
+    link.sleep(LEASE_ENDED_WAIT_S)
+    state = link.move(CHECK_SPEED, 0)
+    check(f"after {LEASE_ENDED_WAIT_S * 1000:.0f} ms of silence the old session "
+          f"takes no MOVE (lease ended, no automatic restart)", state is None)
+
+    # A new session is needed to drive again; the first MOVE 0 0 shows the
+    # board did not keep driving on its own.
+    link.open_session()
+    check("new session: MOVE 0 0 -> READY_DISABLED", link.move(0, 0) == "READY_DISABLED")
+
+
+def check_reset(link, check, ask):
+    """After a reset the board has a new boot ID and forgets the old session."""
+    old_boot = link.boot_id
+    ask("Press the black RESET button on the board, then press Enter here: ")
+    link.sleep(0.5)  # give the board time to start
+
+    sequence = link._take_sequence()
+    link.send(f"V1 MOVE {old_boot} {link.session} {sequence} 0 0")
+    check("after reset the old session takes no MOVE",
+          link._wait_for_ack(sequence, REPLY_TIMEOUT_S) is None)
+
+    try:
+        link.open_session()
+        check("after reset a new boot ID", link.boot_id != old_boot)
+    except BenchError:
+        check("after reset a new boot ID (no OFFER)", False)
+
+
+def run_link_check(link, with_reset, ask=input):
+    """T035 checks. Returns True when all pass. Always ends with STOP."""
+    results = []
+
+    def check(name, passed):
+        results.append(passed)
+        mark = "PASS" if passed else "FAIL"
+        link.log(f"  {mark}  {name}")
+
+    link.open_session()
+    link.log(f"Session {link.session} open. Boot ID {link.boot_id}.")
+    try:
+        check_round_trip(link, check)
+        check_burst(link, check)
+        check_lease(link, check)
+        if with_reset:
+            check_reset(link, check, ask)
+    finally:
+        if link.session is not None:
+            send_final_stop(link)
+
+    link.log(f"Link check: {results.count(True)} of {len(results)} passed.")
+    return all(results)
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
@@ -539,6 +685,13 @@ def build_parser():
     stop = commands.add_parser("stop", help="send STOP (BRAKE), then listen")
     stop.add_argument("--observe-ms", type=int, default=0)
 
+    link_check = commands.add_parser("link-check",
+                                      help="T035 link measurements, motor power removed")
+    link_check.add_argument("--no-motor-power", action="store_true",
+                            help="confirm that the motor power is removed")
+    link_check.add_argument("--with-reset", action="store_true",
+                            help="also check a board reset (asks you to press RESET)")
+
     self_test = commands.add_parser("self-test", help="protocol checks, motor power removed")
     self_test.add_argument("--no-motor-power", action="store_true",
                            help="confirm that the motor power is removed")
@@ -561,6 +714,8 @@ def check_arguments(args):
     if args.command == "stop":
         if args.observe_ms < 0 or args.observe_ms > MAX_OBSERVE_MS:
             return f"--observe-ms must be 0..{MAX_OBSERVE_MS}"
+    if args.command == "link-check" and not args.no_motor_power:
+        return "link-check needs --no-motor-power: remove the motor power first"
     if args.command == "self-test" and not args.no_motor_power:
         return "self-test needs --no-motor-power: remove the motor power first"
     return None
@@ -576,6 +731,10 @@ def run_command(link, args):
         return run_move(link, args.left, args.right, args.duration_ms)
     if args.command == "stop":
         return run_stop(link, args.observe_ms)
+    if args.command == "link-check":
+        if run_link_check(link, args.with_reset):
+            return 0
+        return 1
     if run_self_test(link):
         return 0
     return 1

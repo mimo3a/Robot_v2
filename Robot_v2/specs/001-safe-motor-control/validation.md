@@ -44,7 +44,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T032 | COMPLETE (2026-12-16, software only): direction/duty adapter, period check, same-direction duty change keeps EN high (owner decision) | Host 160/160 PASS; ARM normal/g0/fi PASS. Physical skew (D-SKEW) and real output traces not measured. See section T032 |
 | T033 | COMPLETE (2026-12-16, software only): bench link wired into motorTask (robot_link_service.c); blocking status text removed; motorTask stack 2048 B | Host 169/169 PASS; ARM normal/g0/fi PASS. Nothing flashed; no UART traffic, STOP latency or lease measured on the board (T035). See section T033 |
 | T034 | COMPLETE (2026-12-16, software only): Tools/motor_bench.py (status/open/move/stop/self-test), requirements.txt, link simulator Tests/link_sim.c | Host 170/170 PASS (13 Python tests, 2 of them against the real firmware link code in link_sim). Not run against a real board or COM port (T035). See section T034 |
-| T035–T049 | OPEN | No completion inferred |
+| T035 | COMPLETE (2026-12-17): host link suites 60/60 (all 170 PASS); board link-check 9/9 PASS (round trip max 40.1 ms, burst 8/8, lease end closes session, reset gives new boot ID) | Electrical STOP/lease/fatal timing on pins not measured (SC-002); UART error and saturation behaviour on the board open. See section T035 |
+| T036–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1169,6 +1170,57 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T035: link checks on the board 2026-12-17
+
+Host part done: all 170 CTest cases PASS; the link suites (labels framing, session, move,
+link_service, bench_tool) are 60 of them. Bench tool tests: 19 Python tests (link_sim used
+for round trip, burst and self-test).
+
+New bench command `link-check --no-motor-power [--with-reset]` (Tools/motor_bench.py):
+1. Round trip: 50 x MOVE 0 0 -> ACK, timed on the PC (includes the USB-UART adapter).
+   PASS if every MOVE got an ACK and the slowest took <= 100 ms (FR-004; the board applies
+   the command in the same cycle in which it sends the ACK).
+2. Burst: 8 MOVE 0 0 sent at once. The board may refuse some (4 inbox places per 10 ms
+   cycle, 512-byte RX queue). PASS if each ACK is for a number that was sent, numbers only
+   rise, the state is READY_DISABLED, and the link answers afterwards.
+3. Lease: MOVE 10 0 -> DRIVE (left wheel; EN and PWM switch on, so the motor power must be
+   off); after 400 ms a new MOVE is still taken (DRIVE); after 700 ms of silence the old
+   session takes no MOVE (lease ended, session closed, no automatic restart); a new session
+   is needed and its MOVE 0 0 gives READY_DISABLED.
+4. With --with-reset: the owner presses RESET; the old session takes no MOVE and the new
+   OFFER has a new boot ID.
+Always ends with STOP (BRAKE).
+Rule-break check of the new code: lease end not checked, no final STOP, new boot ID not
+checked, missing ACKs allowed, burst numbers not checked - all 5 caught (two needed new
+broken-board tests: same boot ID after reset, one skipped ACK, ACK for a number not sent).
+In link_sim only round trip and burst can run, because simulator time moves only per line.
+
+Board run by the owner 2026-12-17: motor power off, normal image ("Robot_v2 Debug"),
+COM3 = CP2102 USB-UART adapter, 115200 baud.
+`motor_bench.py --port COM3 link-check --no-motor-power --with-reset`: 9 of 9 PASS.
+- Round trip MOVE 0 0 -> ACK, 50 times, measured on the PC: min 15.2 ms, median 26.4 ms,
+  max 40.1 ms, 0 missing (limit 100 ms). The time includes the USB adapter (USB frames)
+  and the wait for the next 10 ms board cycle; the board itself does not set it apart.
+- Burst of 8 MOVE 0 0: ACK for all 8 (51..58), rising, READY_DISABLED; link fine after.
+  At 115200 baud 8 frames (about 760 bytes) take about 66 ms on the wire, so they spread
+  over about 7 board cycles and the 4-per-cycle inbox limit was not reached. That limit is
+  shown only by the host test service_fifth_frame_refused, not on the board.
+- Lease: MOVE 10 0 -> DRIVE; after 400 ms still DRIVE; after 700 ms of silence the old
+  session takes no MOVE (lease ended, session closed, no automatic restart); new session
+  MOVE 0 0 -> READY_DISABLED.
+- Reset (owner pressed RESET): old session takes no MOVE; new boot ID.
+- Ended with STOP -> ACK BRAKE.
+Access limits recorded: only one peer at a time can hold the session (a new OPEN ends the
+old one); the board accepts link frames only on USART2 PA2/PA3; the link stays closed in the
+G0 Probe and Fault Inject test images; status/telemetry output does not exist yet (T036-T038).
+T035 COMPLETE for the link part. Still open elsewhere (SC-002, electrical, needs a logic
+analyser or scope): STOP -> brake start <= 100 ms, fatal -> disable <= 100 ms, lease end ->
+EN low <= 600 ms on the pins; behaviour under real UART errors and USB saturation (SC-007);
+motorTask stack high-water mark.
+Not covered by link-check (needs a logic analyser or scope on the pins): STOP -> brake start
+<= 100 ms, fatal -> disable <= 100 ms, lease end -> EN low <= 600 ms measured electrically
+(SC-002); link-check sees the lease end only as the closed session, between 400 and 700 ms.
 
 ## T034: bench tool on the PC 2026-12-16
 

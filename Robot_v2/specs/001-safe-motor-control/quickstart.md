@@ -74,6 +74,13 @@ python Robot_v2/Tools/motor_bench.py --port COM7 status
 python Robot_v2/Tools/motor_bench.py --port COM7 self-test --no-motor-power
 ```
 
+T035 link check (motor power removed; EN/PWM pins of the left wheel switch on for about
+1 s; the program asks you to press RESET):
+
+```powershell
+python Robot_v2/Tools/motor_bench.py --port COM7 link-check --no-motor-power --with-reset
+```
+
 Without a board, `--sim <path of link_sim.exe>` (built by the host tests, target link_sim)
 replaces `--port COM7` and runs the real firmware link code on the PC.
 
