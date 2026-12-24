@@ -1,0 +1,38 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "default",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake"
+        },
+        {
+            "name": "Debug",
+            "inherits": "default",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ROBOT_PROFILE": "normal" }
+        },
+        {
+            "name": "Release",
+            "inherits": "default",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "ROBOT_PROFILE": "normal" }
+        },
+        {
+            "name": "G0",
+            "inherits": "default",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ROBOT_PROFILE": "g0" }
+        },
+        {
+            "name": "FaultInject",
+            "inherits": "default",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ROBOT_PROFILE": "fi" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "Debug", "configurePreset": "Debug" },
+        { "name": "Release", "configurePreset": "Release" },
+        { "name": "G0", "configurePreset": "G0" },
+        { "name": "FaultInject", "configurePreset": "FaultInject" }
+    ]
+}

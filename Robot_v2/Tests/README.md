@@ -19,7 +19,8 @@ ctest --test-dir Robot_v2/Tests/build -C Debug --output-on-failure
 
 On Windows with Visual Studio Build Tools 2022, add
 `-G "Visual Studio 17 2022" -A x64` to the configure command.
-If CMake/CTest are not on PATH, invoke their installed executables by absolute path.
+If CMake/CTest are not on PATH, use the copies that the STM32Cube extension for VS Code
+installs: `%LOCALAPPDATA%\stm32cube\bundles\cmake\<version>\bin`.
 
 For an existing T012 cache, reset its missing control adapter once with
 `cmake -S Robot_v2/Tests -B Robot_v2/Tests/build -U ROBOT_CONTROL_TEST_ADAPTER`.
@@ -37,7 +38,7 @@ The smoke test checks only the harness: fake time rollover, GPIO state and expli
 There is no HAL/FreeRTOS dependency. Fake fields can be set directly by future scenario tests;
 the fake is not a production driver interface or a timing-accurate STM32 simulation.
 
-Firmware compilation and flashing remain in STM32CubeIDE. These host commands never flash,
+Firmware compilation and flashing are described in [BUILD.md](../BUILD.md). These host commands never flash,
 connect to the board or run motors. No new compiler/dependency is downloaded by this project.
 
 ## Encoder scenarios and T007 implementation

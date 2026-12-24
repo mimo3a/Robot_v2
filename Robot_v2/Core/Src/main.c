@@ -67,8 +67,15 @@ typedef struct
 #error "Legacy direct-PWM auto-test is disabled; supervised motion must use control."
 #endif
 #define ENCODER_SAMPLE_PERIOD_MS 10U
-/* Evidence flags are deliberately conservative; change only after T010/rate proof. */
-#define LEFT_ENCODER_HARDWARE_VERIFIED false
+/* Encoder evidence flags. Set one to true only after real proof on the board.
+ * HARDWARE_VERIFIED: the encoder wires and timer were checked by turning the wheel by hand.
+ *   Without it the firmware does not even store the raw counter value.
+ *   Left (TIM2, PA15/PB3): checked in T010 with the debugger, about +1322 counts per
+ *   forward turn; switched on for the telemetry check in T040 (owner decision 2026-12-17).
+ *   Right (TIM4, PB6/PB7): checked in T010, about -1320 counts per forward turn.
+ * RATE_VERIFIED: the highest encoder speed was proven to stay inside the counting limit.
+ *   Without it delta and position are never valid. Proof comes with motor power (T046). */
+#define LEFT_ENCODER_HARDWARE_VERIFIED true
 #define RIGHT_ENCODER_HARDWARE_VERIFIED true
 #define LEFT_ENCODER_RATE_VERIFIED false
 #define RIGHT_ENCODER_RATE_VERIFIED false

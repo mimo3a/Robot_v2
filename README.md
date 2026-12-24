@@ -86,13 +86,13 @@ PA15/PB3 левого энкодера заняты вместо JTAG/SWO; от�
 
 ## Сборка и прошивка
 
-Открыть проект `Robot_v2/` в **STM32CubeIDE**:
+Прошивка собирается через CMake: в VS Code на компьютере и в GitHub Actions. Установка, сборка,
+прошивка и отладка описаны в [BUILD.md](Robot_v2/BUILD.md). Коротко, из папки `Robot_v2`:
 
-- `Project -> Build Project` — компиляция.
-- `Run -> Debug` — загрузка и отладка через ST-LINK, только как отдельно разрешённая операция.
-- `Run -> Run` — загрузка/запуск, также не часть одной лишь проверки документации.
+- `./build.ps1`: сборка обычной прошивки, плату не трогает.
+- `F5` в VS Code: запись в плату и отладка через ST-LINK. Только при отключённом моторном питании.
 
-T001 выполнила изолированную baseline-сборку существующего проекта инструментами CubeIDE:
+До декабря 2026 проект собирался в CubeIDE. T001 выполнила изолированную baseline-сборку его инструментами:
 GCC 13.3.1, GNU Make 4.4.1, Debug `gnu11`, без изменения исходников/настроек. Сборка прошла,
 но это не означает прошивку платы или прохождение аппаратной приёмки. Журнал и ограничения —
 в [validation.md](Robot_v2/specs/001-safe-motor-control/validation.md).
@@ -134,7 +134,9 @@ Arm GCC 10.2.1.
 ```text
 README.md                              этот документ, Git root
 Robot_v2/
-  Robot_v2.ioc, .cproject               конфигурация STM32CubeMX/CubeIDE
+  Robot_v2.ioc                          конфигурация STM32CubeMX
+  CMakeLists.txt, CMakePresets.json     сборка прошивки; cmake/ создаёт CubeMX
+  build.ps1, BUILD.md                   скрипт сборки и инструкция
   Core/Inc/, Core/Src/, Core/Startup/   STM32 firmware
   Drivers/, Middlewares/                HAL/CMSIS/FreeRTOS
   Tests/                                тесты на компьютере; Tests/target/ — тестовые прошивки

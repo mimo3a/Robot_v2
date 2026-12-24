@@ -7,10 +7,10 @@ T015 implements STOP/readiness and connects disabled-only initialization from ma
 
 ## 1. Build and host checks
 
-Prerequisites: STM32CubeIDE with the existing STM32F407 project toolchain, C11 host compiler
+Prerequisites: the firmware tools from Robot_v2/BUILD.md, C11 host compiler
 and CMake/CTest for the planned portable harness, Python 3 with pyserial for the planned bench
-peer, a 3.3 V TTL UART adapter, debugger and logic analyzer. CMake belongs only to Tests and
-must not replace the CubeIDE firmware project build.
+peer, a 3.3 V TTL UART adapter, debugger and logic analyzer. The firmware and Tests are two
+separate CMake projects.
 
 After those deliverables are implemented, from Git root C:/RaspberryPI/Robot_v2 run:
 
@@ -26,7 +26,7 @@ open tickets, timeout arithmetic including uint32 tick wrap, counter wrap for 16
 signs, discontinuity after >20 ms gap, invalid/partial protocol frames, STOP queue dominance,
 64-bit position overflow and snapshot consistency. No tests energize hardware.
 
-Build Debug in STM32CubeIDE; inspect actual compiler output and linker map. No added warnings
+Build Debug with Robot_v2/build.ps1; inspect actual compiler output and linker map. No added warnings
 in project-owned sources, no undefined/missing module references, flash/RAM within linker limits.
 Record image identifier, toolchain version, free RTOS heap and stack high-water marks. Target
 budgets: >=25% unused stack per task at peak and >=2 KiB free RTOS heap. Unavailable tooling

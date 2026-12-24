@@ -19,8 +19,8 @@ Only the project owner commits and pushes. An agent must never do it on its own.
 
 ## STM32CubeMX: `.ioc` only through CubeMX
 
-`Robot_v2/Robot_v2.ioc` is the hardware configuration file. Only STM32CubeMX (or the CubeMX
-editor inside STM32CubeIDE) may change it, and only the project owner runs it.
+`Robot_v2/Robot_v2.ioc` is the hardware configuration file. Only STM32CubeMX may change it,
+and only the project owner runs it.
 
 - An agent must never edit `Robot_v2.ioc` by hand, with a script, or with search-and-replace.
   This holds even if a task in `tasks.md` names the `.ioc` file.
@@ -33,6 +33,16 @@ editor inside STM32CubeIDE) may change it, and only the project owner runs it.
 - Why: a hand-edited `.ioc` and the generated code fall out of step. The next CubeMX
   generation can then add or remove code without warning, for example a second
   interrupt handler, and the firmware stops building or behaves differently.
+
+## Firmware build: CMake
+
+The firmware is built with CMake on the PC and in GitHub Actions. See `Robot_v2/BUILD.md`.
+
+- Add every new firmware `.c` file to `ROBOT_SOURCES` in `Robot_v2/CMakeLists.txt`.
+- Do not edit files in `Robot_v2/cmake/stm32cubemx/`. CubeMX writes them.
+- Toolchain / IDE in CubeMX stays **CMake**.
+- Build with `Robot_v2/build.ps1`. It picks the right compiler and never flashes the board.
+- An agent never flashes the board. Only the owner does it, with motor power disconnected.
 
 ## HAL first, direct registers only with a reason
 

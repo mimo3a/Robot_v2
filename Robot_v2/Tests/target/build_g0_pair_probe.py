@@ -1,133 +1,140 @@
-"""Compile normal, G0 and fault-injection images with installed CubeIDE tools.
+"""Build and check the normal, G0 and fault-injection images with CMake.
 
-Never flashes a board. Profiles:
-- normal: the normal firmware, no test code at all.
-- g0: G0 pair probe (ROBOT_G0_PAIR_PROBE=1).
-- fi: fault injection for T023/T024 (ROBOT_G0_PAIR_PROBE=1 and ROBOT_FAULT_INJECT=1).
+Never flashes a board. Profiles (each one uses a preset from CMakePresets.json):
+- normal (preset Debug): the normal firmware, no test code at all.
+- g0 (preset G0): G0 pair probe (ROBOT_G0_PAIR_PROBE=1).
+- fi (preset FaultInject): fault injection for T023/T024
+  (ROBOT_G0_PAIR_PROBE=1 and ROBOT_FAULT_INJECT=1).
 Each image is checked so that test symbols never leak into an image without them.
+
+The source files and compiler flags come only from CMake. This script has no own list.
 """
 from pathlib import Path
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-INCLUDES = [
-    'Core/Inc', 'Tests/target',
-    'Drivers/STM32F4xx_HAL_Driver/Inc', 'Drivers/STM32F4xx_HAL_Driver/Inc/Legacy',
-    'Middlewares/Third_Party/FreeRTOS/Source/include',
-    'Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2',
-    'Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F',
-    'Drivers/CMSIS/Device/ST/STM32F4xx/Include', 'Drivers/CMSIS/Include',
-]
+PRESETS = {'normal': 'Debug', 'g0': 'G0', 'fi': 'FaultInject'}
+ELF_NAMES = {'normal': 'Robot_v2_NORMAL.elf', 'g0': 'Robot_v2_G0_PAIR_PROBE.elf',
+             'fi': 'Robot_v2_FAULT_INJECT.elf'}
+# These files decide how the image is built, so their hashes go into the manifest.
+BUILD_FILES = ['CMakeLists.txt', 'CMakePresets.json', 'cmake/gcc-arm-none-eabi.cmake',
+               'cmake/stm32cubemx/CMakeLists.txt', 'STM32F407XX_FLASH.ld']
 
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(profile, tools):
+def hashes(paths):
+    result = {}
+    for path in sorted(paths):
+        result[str(path.relative_to(ROOT))] = sha(path)
+    return result
+
+
+def find_bundle_bin(pattern):
+    """Return the bin directory of a tool that the STM32Cube VS Code extension installed."""
+    bundles = Path(os.environ.get('LOCALAPPDATA', '')) / 'stm32cube/bundles'
+    matches = sorted(bundles.glob(pattern + '/bin'))
+    if not matches:
+        raise SystemExit(f'Not found: {bundles / pattern}. '
+                         'Install the STM32Cube extension for VS Code.')
+    return matches[-1]
+
+
+def compiled_sources(build_dir):
+    """Return the source files that CMake really compiles into this image."""
+    commands = json.loads((build_dir / 'compile_commands.json').read_text(encoding='utf-8'))
+    sources = set()
+    for command in commands:
+        source = Path(command['file']).resolve()
+        if not source.is_relative_to(ROOT):
+            raise RuntimeError(f'Source file outside the project: {source}')
+        sources.add(source)
+    return sources
+
+
+def check_symbols(profile, symbols):
+    """Stop with an error if the image has test code it must not have, or misses its own."""
+    if ' robotHwCommitDiagnostic' not in symbols:
+        raise RuntimeError('Commit failure diagnostic missing from linked image')
+
+    has_probe = ' g0Probe' in symbols and ' robot_g0_probe_poll' in symbols
+    has_fault_inject = (' faultInjectProbe' in symbols
+                        and ' robot_fault_inject_cycle_end' in symbols)
+    if profile in {'g0', 'fi'} and not has_probe:
+        raise RuntimeError('G0 symbols missing from test image')
+    if profile == 'fi' and not has_fault_inject:
+        raise RuntimeError('Fault-injection symbols missing from test image')
+
+    if profile == 'normal' and ('g0Probe' in symbols or 'robot_g0_probe_' in symbols):
+        raise RuntimeError('Test symbols leaked into normal image')
+    if profile != 'fi':
+        for name in ('faultInjectProbe', 'robot_fault_inject_', 'robot_fi_port_'):
+            if name in symbols:
+                raise RuntimeError('Fault-injection symbols leaked into ' + profile + ' image')
+    return has_probe, has_fault_inject
+
+
+def build(profile, gcc_bin):
+    preset = PRESETS[profile]
+    build_dir = ROOT / 'build' / preset
     output = ROOT / 'Tests/build/g0-pair-probe' / profile
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / 'manifest.json'
-    manifest = {'status': 'BUILDING', 'profile': profile, 'flashed': False}
+    manifest = {'status': 'BUILDING', 'profile': profile, 'preset': preset, 'flashed': False}
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     log = []
 
-    def run(args):
-        result = subprocess.run([str(a) for a in args], cwd=ROOT,
-                                capture_output=True, text=True)
-        log.append(' '.join(str(a) for a in args) + '\n' + result.stdout + result.stderr)
+    # Put the ST tools first in PATH. Another Arm GCC on this computer may be too old.
+    tool_dirs = [str(gcc_bin), str(find_bundle_bin('cmake/4.*')), str(find_bundle_bin('ninja/1.*'))]
+    environment = dict(os.environ)
+    environment['PATH'] = os.pathsep.join(tool_dirs + [environment['PATH']])
+
+    def run(program, *args):
+        # Windows searches the old PATH for a program name, so find the full path first.
+        program_path = shutil.which(program, path=environment['PATH'])
+        if program_path is None:
+            raise RuntimeError(f'Program not found: {program}')
+        command = [program_path] + [str(arg) for arg in args]
+        result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True)
+        log.append(' '.join(command) + '\n' + result.stdout + result.stderr)
         (output / 'build.log').write_text('\n'.join(log), encoding='utf-8')
-        if result.returncode:
+        if result.returncode != 0:
             raise RuntimeError(result.stdout + result.stderr)
-        return result.stdout
+        return result.stdout + result.stderr
 
     try:
-        compiler = tools / 'arm-none-eabi-gcc.exe'
-        sources = set()
-        for line in (ROOT / 'Debug/objects.list').read_text().splitlines():
-            if not line.strip():
-                continue
-            obj = Path(line.strip().strip('"'))
-            if obj.stem in {'robot_hw', 'robob_hardware'}:  # Renamed source, stale IDE list.
-                continue
-            if obj.parts[0] not in {'Core', 'Drivers', 'Middlewares'}:
-                raise RuntimeError(f'Unexpected source root in objects.list: {obj}')
-            # Enumerate actual filenames: .s/.S probes alias on Windows.
-            choices = (ROOT / obj).parent.glob(obj.stem + '.*')
-            existing = [p.resolve() for p in choices if p.is_file()
-                        and p.suffix.lower() in {'.c', '.s'}]
-            if len(existing) != 1 or not existing[0].is_relative_to(ROOT):
-                raise RuntimeError(f'Cannot resolve one project source for {obj}')
-            sources.add(existing[0])
-        for name in ('robot_control', 'robot_hardware', 'robot_hw_stm32', 'robot_encoder',
-                     'robot_link', 'robot_link_stm32', 'robot_session', 'robot_link_service',
-                     'robot_line', 'robot_telemetry'):
-            sources.add(ROOT / f'Core/Src/{name}.c')
-        probe = profile in {'g0', 'fi'}
-        fault_inject = profile == 'fi'
-        if probe:
-            sources.add(ROOT / 'Tests/target/robot_g0_pair_probe.c')
-        if fault_inject:
-            sources.add(ROOT / 'Tests/target/robot_fault_injection.c')
-            sources.add(ROOT / 'Tests/target/robot_fault_injection_stm32.c')
-        machine = ['-mcpu=cortex-m4', '-mthumb', '-mfpu=fpv4-sp-d16', '-mfloat-abi=hard']
-        flags = machine + ['-g3', '-O0', '-ffunction-sections', '-fdata-sections',
-                           '-DDEBUG', '-DUSE_HAL_DRIVER', '-DSTM32F407xx',
-                           '-DROBOT_G0_PAIR_PROBE=' + ('1' if probe else '0'),
-                           '-DROBOT_FAULT_INJECT=' + ('1' if fault_inject else '0')]
-        flags += ['-I' + str(ROOT / p) for p in INCLUDES]
-        objects = []
-        print(f'{profile}: compiling {len(sources)} sources', flush=True)
-        for source in sorted(sources):
-            obj = output / 'obj' / source.relative_to(ROOT).with_suffix('.o')
-            obj.parent.mkdir(parents=True, exist_ok=True)
-            options = []
-            if source.suffix == '.c':
-                options = ['-std=gnu11', '-Wall', '-fstack-usage']
-                if source.name in {'main.c', 'robot_control.c', 'robot_hardware.c',
-                                   'robot_hw_stm32.c', 'robot_encoder.c', 'robot_g0_pair_probe.c',
-                                   'robot_link.c', 'robot_link_stm32.c', 'robot_session.c', 'robot_link_service.c', 'robot_line.c', 'robot_telemetry.c',
-                                   'robot_fault_injection.c', 'robot_fault_injection_stm32.c'}:
-                    options += ['-Wextra', '-Werror']
-            run([compiler, *flags, *options, '-c', source, '-o', obj])
-            objects.append(obj)
-        response = output / 'objects.rsp'
-        response.write_text('\n'.join('"' + p.as_posix() + '"' for p in objects), encoding='utf-8')
-        elf = output / {'normal': 'Robot_v2_NORMAL.elf', 'g0': 'Robot_v2_G0_PAIR_PROBE.elf',
-                        'fi': 'Robot_v2_FAULT_INJECT.elf'}[profile]
-        run([compiler, *machine, '-o', elf, '@' + str(response),
-             '-T' + str(ROOT / 'STM32F407VGTX_FLASH.ld'), '--specs=nosys.specs',
-             '--specs=nano.specs', '-Wl,--gc-sections', '-Wl,-Map=' + str(output / 'image.map'),
-             '-static', '-Wl,--start-group', '-lc', '-lm', '-Wl,--end-group'])
-        symbols = run([tools / 'arm-none-eabi-nm.exe', elf])
-        has_probe = ' g0Probe' in symbols and ' robot_g0_probe_poll' in symbols
-        has_diagnostic = ' robotHwCommitDiagnostic' in symbols
-        if not has_diagnostic:
-            raise RuntimeError('Commit failure diagnostic missing from linked image')
-        has_fault_inject = (' faultInjectProbe' in symbols
-                            and ' robot_fault_inject_cycle_end' in symbols)
-        fault_inject_names = ('faultInjectProbe', 'robot_fault_inject_', 'robot_fi_port_')
-        if probe and not has_probe:
-            raise RuntimeError('G0 symbols missing from test image')
-        if fault_inject and not has_fault_inject:
-            raise RuntimeError('Fault-injection symbols missing from test image')
-        if profile == 'normal' and ('g0Probe' in symbols or 'robot_g0_probe_' in symbols):
-            raise RuntimeError('Test symbols leaked into normal image')
-        if not fault_inject and any(name in symbols for name in fault_inject_names):
-            raise RuntimeError('Fault-injection symbols leaked into ' + profile + ' image')
-        size = run([tools / 'arm-none-eabi-size.exe', elf])
+        print(f'{profile}: building CMake preset {preset}', flush=True)
+        # Start from zero each time. Then the log shows every compiler warning.
+        run('cmake', '--fresh', '--preset', preset)
+        build_text = run('cmake', '--build', '--preset', preset, '--clean-first')
+        if 'warning:' in build_text:
+            raise RuntimeError('Compiler warnings found, see ' + str(output / 'build.log'))
+
+        elf = output / ELF_NAMES[profile]
+        shutil.copyfile(build_dir / 'Robot_v2.elf', elf)
+        shutil.copyfile(build_dir / 'Robot_v2.map', output / 'image.map')
+
+        symbols = run('arm-none-eabi-nm', elf)
+        has_probe, has_fault_inject = check_symbols(profile, symbols)
+        size = run('arm-none-eabi-size', elf)
+        compiler = run('arm-none-eabi-gcc', '--version').splitlines()[0]
+
         manifest.update(status='PASS', elf=str(elf), elf_sha256=sha(elf), size=size,
-                        compiler=run([compiler, '--version']).splitlines()[0],
+                        compiler=compiler,
                         probe_symbols_present=has_probe,
                         fault_inject_symbols_present=has_fault_inject,
-                        commit_diagnostic_present=has_diagnostic,
+                        commit_diagnostic_present=True,
                         ioc_sha256=sha(ROOT / 'Robot_v2.ioc'),
-                        sources={str(p.relative_to(ROOT)): sha(p) for p in sorted(sources)},
-                        core_headers={str(p.relative_to(ROOT)): sha(p)
-                                      for p in sorted((ROOT / 'Core/Inc').glob('*.h'))})
+                        build_files=hashes([ROOT / name for name in BUILD_FILES]),
+                        sources=hashes(compiled_sources(build_dir)),
+                        core_headers=hashes((ROOT / 'Core/Inc').glob('*.h')))
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
         print(size.strip(), flush=True)
         print(f'{profile}: PASS; {elf}; SHA256 {sha(elf)}', flush=True)
@@ -141,15 +148,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     # 'both' keeps its old meaning (normal and g0); 'all' adds the fault-injection image.
     parser.add_argument('--profile', choices=['normal', 'g0', 'fi', 'both', 'all'], default='all')
-    parser.add_argument('--toolchain-bin', type=Path)
+    parser.add_argument('--toolchain-bin', type=Path,
+                        help='bin directory of another Arm GCC (default: the one from VS Code)')
     args = parser.parse_args()
-    tools = args.toolchain_bin
-    if tools is None:
-        plugins = Path('C:/STM/CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins')
-        matches = sorted(plugins.glob('com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.13.3.*/tools/bin'))
-        if not matches:
-            parser.error('Supply --toolchain-bin with the installed CubeIDE GCC bin directory')
-        tools = matches[-1]
+    if args.toolchain_bin is None:
+        gcc_bin = find_bundle_bin('gnu-tools-for-stm32/13.3*')
+    else:
+        gcc_bin = args.toolchain_bin.resolve()
     groups = {'both': ['normal', 'g0'], 'all': ['normal', 'g0', 'fi']}
     for profile in groups.get(args.profile, [args.profile]):
-        build(profile, tools.resolve())
+        build(profile, gcc_bin)
