@@ -1207,8 +1207,13 @@ Board check by the owner, 2026-12-24, build/Debug/Robot_v2.elf:
 - Owner report: the breakpoint in motorTask (main.c line 896) stops the program, motorTask is
   visible in the STM32Cube RTOS view, and LD4 blinks after the RESET button.
 
-Not checked yet: the workflow on GitHub and a second CubeMX generation. All board measurements above this date were made with CubeIDE builds. Do not count
-them as measurements of the CMake build.
+Second CubeMX generation (owner, 2026-12-24, on top of commit 28d3435): only .mxproject changed,
+one block moved to another place. CMakeLists.txt, CMakePresets.json and USER CODE stayed the
+same. All four presets were built again without warnings. The normal, g0 and fi images have
+the same SHA256 as above.
+
+Not checked yet: the workflow on GitHub. All board measurements above this date were made with
+CubeIDE builds. Do not count them as measurements of the CMake build.
 
 ## T040: telemetry check (in progress) 2026-12-17
 
