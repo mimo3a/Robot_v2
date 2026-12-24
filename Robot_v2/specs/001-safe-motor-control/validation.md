@@ -52,7 +52,7 @@ are attributed separately. Current task checkbox state is authoritative.
 | T040 | COMPLETE (2026-12-24): telemetry check on the board without motor power, wheels turned by hand, 5 of 5 runs PASS; host 196/196, Python 47/47 | Left +1320/-1313, right -1304/+1309 counts, the other wheel 0 each time; both together +1325/-1314. Delta/position stay invalid until T046. Left scale ~1322 set in motor_bench.py. See section T040 |
 | T041 | COMPLETE (owner decision 2026-12-24): limited G1 for the first motor runs approved | Rules in contracts/hardware.md, section G1: laboratory supply with current limit from 1 A, wheels in the air, one wheel, 10-20 % duty, at most 2 s, switch within reach. Document only: no motor was powered. Older dated notes (research, review, decision-proposal) still call G1 a proposal |
 | T042 | COMPLETE (2026-12-24): full build from zero and regeneration check | Host 196/196, Python 52/52; normal/G0/fi PASS without warnings; all modules linked, 144 USER CODE blocks and all ST files unchanged. No board run in this task. See section T042 |
-| T043 | OPEN: all board measurements PASS; a firmware error (new frames refused as too old) was found, fixed and checked on the board. Only the owner decision about the fixed data budget is missing (7200 B, plan 4 KiB) | See section T043 |
+| T043 | COMPLETE (2026-12-24): all board measurements PASS; a firmware error (new frames refused as too old) was found, fixed and checked on the board; fixed data 7200 B, budget raised to 8 KiB by the owner | See section T043 |
 | T044–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
@@ -1253,7 +1253,9 @@ loadMeasure after load-check and link-check: ROBOT_LM_PASS, 9580 cycles (95.8 s)
 - New normal image (SHA256 7e6755bfb6ef...) on the board: self-test 8/8, link-check 7/7,
   round trip 24.4 / 26.7 / 43.5 ms, burst 8 of 8.
 - The work time has only about 8 % left to the 2 ms limit in this image (with the byte counters).
-- Open for T043: only the owner decision about the fixed data budget (7200 B, plan.md says 4 KiB).
+- Owner decision 2026-12-24: the fixed data budget in plan.md goes from 4 KiB to 8 KiB (8192 B).
+  Measured 7200 B, so 992 B are left. The buffers stay as they are.
+- T043 is complete.
 - Longest work in this run: 1824 us. This image also counts bytes, so it is a little slower than the
   first one (1748 us).
 

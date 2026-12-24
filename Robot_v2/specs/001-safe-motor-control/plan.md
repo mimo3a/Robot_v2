@@ -69,7 +69,8 @@ Spec Kit запускается из папки STM32; `.specify/feature.json` �
 
 **Constraints**: 1 кГц RTOS tick, TIM6 сохраняется; heap 15360 B. Плановые стеки control
 1024 B и communication 1536 B, RX 512 B, TX 1024 B, четыре command record по 64 B,
-два snapshot <=256 B. Новые fixed data <=4 KiB без стеков/HAL; >=25% stack headroom и
+два snapshot <=256 B. Новые fixed data <=8 KiB без стеков/HAL
+(решение владельца 2026-12-24, было 4 KiB; измерено 7200 B в T043); >=25% stack headroom и
 >=2 KiB свободного RTOS heap под нагрузкой. Никаких allocation в периодическом control.
 
 ### Решения, сохраняемые и требующие согласования
