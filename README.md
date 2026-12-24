@@ -1,148 +1,163 @@
 ﻿# Robot V2
 
-Вторая версия мобильного робота с двумя уровнями управления:
+A mobile robot on tracks with two control levels:
 
-- **STM32F407 Discovery** — моторы, датчики, энкодеры и управление с ограничениями по времени.
-- **Raspberry Pi 5, 8 ГБ** — планируемый верхний уровень: ROS 2 Jazzy, навигация Nav2,
-  карты, камера с ИИ. Пока не подключён. План — в [ARCHITECTURE_PLAN.md](Robot_v2/ARCHITECTURE_PLAN.md).
+- **STM32F407 Discovery**: controls the motors and encoders. Written in C with STM32 HAL and FreeRTOS.
+- **Raspberry Pi 5, 8 GB** (planned, not connected yet): ROS 2 Jazzy, Nav2 navigation, maps and an
+  AI camera. See [ARCHITECTURE_PLAN.md](Robot_v2/ARCHITECTURE_PLAN.md).
 
-Этот репозиторий содержит проект STM32 на C, STM32 HAL и CMSIS-RTOS2 / FreeRTOS.
-Документ обновлён по коду 2026-12-16 (после T032); новая физическая приёмка не выполнялась.
+![Robot V2 prototype](docs/Oct%204,%202026,%2009_45_28%20PM.jpg)
 
-## Расположение проекта и документов
+**Status on 2026-12-24 (tasks T001–T043 are done):** the firmware, the UART link, the telemetry and the
+emergency switch-off were checked on the board **without motor power**. The motors have not run with
+the new control system yet. Next step: electrical checks before the first motor run (T044).
 
-Git root: `C:/RaspberryPI/Robot_v2`; проект STM32: `Robot_v2/` внутри него.
-Пути в этом README заданы относительно Git root.
+| Chassis | Top view |
+|---|---|
+| ![Robot V2 chassis](docs/Oct%204,%202026,%2009_45_14%20PM.jpg) | ![Robot V2 top view](docs/Oct%204,%202026,%2009_45_50%20PM.jpg) |
 
-- [План будущей архитектуры: Raspberry Pi 5, ROS 2, навигация, камера](Robot_v2/ARCHITECTURE_PLAN.md).
-- [Актуальная карта BTS7960 / IBT-2 и подключения](Robot_v2/BTS7960_WIRING.md).
-- [Проверка исходной базы, противоречий и решений](Robot_v2/specs/001-safe-motor-control/review.md).
-- [Журнал выполненных проверок и ограничений](Robot_v2/specs/001-safe-motor-control/validation.md).
-- [Спецификация безопасного управления](Robot_v2/specs/001-safe-motor-control/spec.md).
-- [План](Robot_v2/specs/001-safe-motor-control/plan.md) и
-  [задачи](Robot_v2/specs/001-safe-motor-control/tasks.md).
-- [Конституция проекта](Robot_v2/.specify/memory/constitution.md).
+## Where to find things
 
-## Текущая аппаратная база
+The STM32 project is in the folder `Robot_v2/`. Paths in this file start at the Git root.
 
-По одному полному **BTS7960 / IBT-2** на каждый **JGB37-520**. Это текущая конфигурация;
-описанная ниже историческая L298N-схема не является инструкцией подключения Robot V2.
+- [Wiring of the motor drivers, motors and encoders](Robot_v2/BTS7960_WIRING.md)
+- [How to build, flash and debug](Robot_v2/BUILD.md)
+- [Plan for the Raspberry Pi 5, ROS 2, navigation and camera](Robot_v2/ARCHITECTURE_PLAN.md)
+- [Specification of safe motor control](Robot_v2/specs/001-safe-motor-control/spec.md)
+- [Plan](Robot_v2/specs/001-safe-motor-control/plan.md) and
+  [tasks](Robot_v2/specs/001-safe-motor-control/tasks.md)
+- [Log of all checks and their limits](Robot_v2/specs/001-safe-motor-control/validation.md)
+- [Review of the first version, open points and decisions](Robot_v2/specs/001-safe-motor-control/review.md)
+- [Project rules (constitution)](Robot_v2/.specify/memory/constitution.md)
 
-| Узел | Выводы / таймер | Статус |
-|------|----------------|--------|
-| Правый мотор | RPWM PB0 TIM3_CH3; LPWM PB1 TIM3_CH4; R_EN PD0; L_EN PD1 | Код/ioc; пользователь сообщил о проверке вращения |
-| Левый мотор | RPWM PE9 TIM1_CH1; LPWM PE11 TIM1_CH2; R_EN PD2; L_EN PD3 | Код/ioc; пользователь сообщил о проверке вращения |
-| Правый энкодер | A/C1 PB6 TIM4_CH1; B/C2 PB7 TIM4_CH2 | Пользователь сообщил о проверке; около 1320 отсчётов на оборот выходного вала |
-| Левый энкодер | A/C1 PA15 TIM2_CH1; B/C2 PB3 TIM2_CH2 | TIM2 настроен в ioc и читается в коде (T006/T008); на плате ещё не проверен, данные помечены как непроверенные |
-| PWM моторов | TIM1 и TIM3, по 10 кГц согласно настройкам | Расчёт конфигурации, не новая осциллограмма |
-| HAL timebase | TIM6 | Сохранить при дальнейших изменениях |
-| Моторное питание | Отдельный источник | Фактическое напряжение требует подтверждения; 12 V ранее обсуждалось, но не измерено здесь |
+## Hardware
 
-Каждый EN имеет отдельный GPIO. Не использовать старые EN-jumpers или постоянную привязку
-EN к питанию как текущую схему. Сигнальные уровни конкретных модулей/энкодеров, внешние
-reset pull-downs EN, общую землю и независимое снятие моторного питания нужно подтвердить
-по [карте подключения](Robot_v2/BTS7960_WIRING.md) до разрешённых силовых испытаний.
-PA15/PB3 левого энкодера заняты вместо JTAG/SWO; отладка по SWD (PA13/PA14) сохраняется.
-Масштаб правого энкодера не копируется автоматически на левый.
+Each **JGB37-520** motor has its own **BTS7960 / IBT-2** driver module.
+EN means driver enable pin. PWM means pulse-width modulation (it sets the motor power).
 
-## Что делает текущая прошивка
+| Part | Pins / timer | Status |
+|------|--------------|--------|
+| Right motor | RPWM PB0 TIM3_CH3; LPWM PB1 TIM3_CH4; R_EN PD0; L_EN PD1 | Set in code and CubeMX; the owner reported that the motor turned in an early test |
+| Left motor | RPWM PE9 TIM1_CH1; LPWM PE11 TIM1_CH2; R_EN PD2; L_EN PD3 | Set in code and CubeMX; the owner reported that the motor turned in an early test |
+| Right encoder | A/C1 PB6 TIM4_CH1; B/C2 PB7 TIM4_CH2 | Checked by turning the wheel by hand (T010, T040); about 1320 counts per turn of the output shaft |
+| Left encoder | A/C1 PA15 TIM2_CH1; B/C2 PB3 TIM2_CH2 | Checked by turning the wheel by hand (T010, T040); about 1322 counts per turn of the output shaft |
+| Motor PWM | TIM1 and TIM3, 10 kHz each | Calculated from the settings |
+| HAL time base | TIM6 | Do not change |
+| Motor power | Separate supply | The real voltage is not measured yet; 12 V was only discussed |
 
-Правило: проверка кода тестами на компьютере не равна проверке на плате. Что измерено
-на плате, а что нет — в [validation.md](Robot_v2/specs/001-safe-motor-control/validation.md).
+- Every EN pin has its own STM32 pin. Do not use the old EN jumpers and do not tie EN to power.
+- Before any run with motor power, check these points with the [wiring guide](Robot_v2/BTS7960_WIRING.md):
+  signal levels of the modules and encoders, external pull-down resistors on EN, common ground,
+  and a separate way to cut the motor power.
+- PA15 and PB3 are used by the left encoder, not by JTAG/SWO. Debugging over SWD (PA13/PA14) still works.
+- Each encoder has its own scale. The highest encoder speed is not checked yet (T046), so the
+  firmware marks position and delta as not valid.
 
-Работает в прошивке:
-- После старта оба мотора выключены (DISABLED). Сами по себе моторы не запускаются.
-  `LEFT_MOTOR_TEST` в обычной сборке — **0**.
-- `motorTask` каждые 10 мс читает оба энкодера (TIM2 и TIM4), проверяет срок команды
-  движения и в конце каждого успешного цикла обновляет сторожевой таймер (IWDG).
-- Управление моторами идёт через переносимую логику (`robot_control.c`, `robot_hardware.c`):
-  - состояния DISABLED (драйвер выключен, мотор катится свободно), BRAKE (торможение),
-    DRIVE (езда) и FAULT (авария);
-  - смена режима идёт в безопасном порядке: EN (разрешение драйвера) выключается,
-    обе ШИМ ставятся в 0, затем новые значения, затем EN включается;
-  - смена скорости в ту же сторону идёт без выключения драйвера (решение 2026-12-16);
-  - без новой команды езда выключается через 500 мс;
-  - при аварии (`Error_Handler`, сбой процессора) все EN PD0–PD3 сразу выключаются.
-- `defaultTask` только мигает LD4.
-- Связь по USART2 (115200 бод) подключена (T033): каждые 10 мс `motorTask` читает принятые
-  кадры, обрабатывает HELLO / OPEN / MOVE / STOP и отправляет ответы OFFER / OPENED / ACK с CRC
-  ([контракт](Robot_v2/specs/001-safe-motor-control/contracts/motor-link.md)). Связь
-  открывается, только если есть boot ID (генератор случайных чисел) и запущен приём UART.
-  На плате обмен ещё не проверялся (T035). Телеметрии STATE / ENC пока нет (T036–T038).
+## What the firmware does now
 
-Убрано 2026-12-16 через CubeMX: USB Host, аудио I2S3 и акселерометр SPI1. Они не были
-нужны, а их запуск мог остановить прошивку.
+A test on the PC is not the same as a test on the board.
+[validation.md](Robot_v2/specs/001-safe-motor-control/validation.md) says what was measured where.
 
-## Утверждённые требования
+- After the start both motors are off (DISABLED). They never start on their own.
+  `LEFT_MOTOR_TEST` is **0** in the normal build.
+- Every 10 ms `motorTask` reads both encoders (TIM2 and TIM4), checks how old the last drive command
+  is, and feeds the watchdog (IWDG, independent watchdog) at the end of each good cycle.
+- Motor control is in portable code (`robot_control.c`, `robot_hardware.c`):
+  - The states are DISABLED (driver off, the motor rolls freely), BRAKE, DRIVE and FAULT.
+  - A mode change has a safe order: EN off, both PWM signals to 0, new values, EN on.
+  - A speed change in the same direction keeps the driver on (decision of 2026-12-16).
+  - Without a new command DRIVE ends after 500 ms.
+  - After a fault (`Error_Handler` or a processor fault) all EN pins PD0–PD3 go off at once.
+- `defaultTask` only blinks the green LED LD4.
+- UART link on USART2, 115200 baud: the board takes HELLO / OPEN / MOVE / STOP and answers with
+  OFFER / OPENED / ACK. Every line has a CRC (check sum). See the
+  [protocol](Robot_v2/specs/001-safe-motor-control/contracts/motor-link.md). The link opens only if
+  the random number generator made a boot ID and the UART receiver runs.
+- Telemetry (STATE, ENC L, ENC R) goes out every 100 ms.
 
-Обычный STOP выбирает постоянный электрический BRAKE при исправном управлении.
-Авария, перезапуск и истечение срока команды во время DRIVE дают DISABLED. BRAKE не
-гарантирует удержания на уклоне, неподвижности или одновременной реакции колёс.
+USB Host, I2S3 audio and the SPI1 accelerometer were removed with CubeMX on 2026-12-16. They were
+not needed, and a problem at their start could stop the firmware.
 
-При потере управления все EN PD0–PD3 должны фактически стать Low за <=200 ms,
-включая сторожевой таймер и перезапуск. Разница применения изменений на двух колёсах
-(TIM1/TIM3) — <=1 ms; аварийное отключение не ждёт синхронизации таймеров. Код это
-поддерживает, но **на плате это ещё не измерено** (проверки G0/G2).
+## Safety requirements
 
-## Сборка и прошивка
+- A normal STOP selects BRAKE and keeps it, as long as the control works.
+- A fault, a restart or an old drive command during DRIVE gives DISABLED.
+- BRAKE does not promise that the robot holds on a slope, stands still, or that both wheels react
+  at the same moment.
+- If the control fails, all EN pins PD0–PD3 must really be Low within 200 ms. This time includes the
+  watchdog and the restart.
+- The two wheels (TIM1 and TIM3) must get a change within 1 ms of each other. The emergency
+  switch-off does not wait for the timers.
 
-Прошивка собирается через CMake: в VS Code на компьютере и в GitHub Actions. Установка, сборка,
-прошивка и отладка описаны в [BUILD.md](Robot_v2/BUILD.md). Коротко, из папки `Robot_v2`:
+Measured on the board without motor power:
 
-- `./build.ps1`: сборка обычной прошивки, плату не трогает.
-- `F5` в VS Code: запись в плату и отладка через ST-LINK. Только при отключённом моторном питании.
+| What | Result | Limit |
+|---|---|---|
+| EN off after the program hangs (T024) | at most 82.7 ms | 200 ms |
+| Difference between the wheels (T016) | 7.0–7.5 µs | 1 ms |
+| Longest work in one 10 ms cycle (T043) | 1.849 ms | 2 ms |
+| Gap between telemetry sets on the board (T043) | 100 ms | 200 ms |
+| Free stack of the tasks (T043) | 58 % or more | 25 % |
 
-До декабря 2026 проект собирался в CubeIDE. T001 выполнила изолированную baseline-сборку его инструментами:
-GCC 13.3.1, GNU Make 4.4.1, Debug `gnu11`, без изменения исходников/настроек. Сборка прошла,
-но это не означает прошивку платы или прохождение аппаратной приёмки. Журнал и ограничения —
-в [validation.md](Robot_v2/specs/001-safe-motor-control/validation.md).
+Braking, heat, current and the behaviour of the motors under power are **not measured yet** (T044–T048).
 
-Не подменять выбранную цепочку случайным GCC из PATH: при аудите там обнаружен другой
-Arm GCC 10.2.1.
+## Build and flash
 
-Тесты на компьютере (без платы): CMake/CTest и компилятор Visual Studio, команды — в
-[Tests/README.md](Robot_v2/Tests/README.md). На 2026-12-16 проходят 160 из 160.
-Сборка трёх прошивок (обычная, G0 для осциллографа, с проверкой аварий):
-`python -I Tests/target/build_g0_pair_probe.py --profile all` из папки `Robot_v2`.
-Программа для связи с платой с компьютера (T034) ещё не написана.
+CMake builds the firmware, in VS Code on the PC and in GitHub Actions. [BUILD.md](Robot_v2/BUILD.md)
+explains the setup. In short, from the folder `Robot_v2`:
 
-## История и прежние неисправности
+- `./build.ps1` builds the normal firmware. It never touches the board.
+- `F5` in VS Code writes the firmware to the board and starts debugging. Disconnect the motor power first.
 
-Этот раздел сохраняет контекст предыдущей конструкции, а не действующую схему или результаты
-новой проверки. Актуальные назначения — в таблице выше и отдельном wiring-документе.
+Do not use just any Arm GCC from PATH. On the development PC there is also an old GCC 10.2.1.
+The project uses GCC 13.3.1.
 
-- Первоначальная версия использовала L298N, Motor A на PB0/PB1 и Motor B на PC4/PC5,
-  EN-jumpers и демонстрацию «ожидание 1 s, ход 2 s, остановка». Это историческая конфигурация;
-  её EN, питание и sequence нельзя переносить на нынешние IBT-2.
-- Старый README описывал перенос PB4/PB5 на PC4/PC5 после проблемы reset-состояния JTAG-пина
-  PB4 и нежелательного движения. Эти назначения не относятся к нынешнему левому TIM1 мотору.
-- В старой реализации отмечалось повторное определение `MOTOR_GPIO_Port`, из-за которого
-  одно определение заменяло другое. При дальнейшем развитии сохранять независимую привязку
-  портов/пинов каждого двигателя, а не возвращать общую неоднозначную константу.
-- Ранее сообщалось о самовыключении USB power bank и повторных reset. Актуальное питание
-  платы и поведение источника нужно проверять на конкретном стенде; прежние предположения
-  о токах/порогах не являются измерениями текущей системы. Контроль reset/EN и запрет
-  автоматического возобновления движения остаются необходимыми.
+Until December 2026 the project was built with CubeIDE. T001 recorded the first build with those tools
+(GCC 13.3.1, GNU Make 4.4.1, Debug `gnu11`). A good build does not prove that the board was flashed or
+that the hardware was checked.
 
-История исходников доступна в Git:
-`4958b85` — motor PWM, TIM4 encoder, TIM6 timebase;
-`f8b2e5f` — левый TIM1 мотор и опциональный test flag.
-Наличие коммита доказывает изменение кода, не физическую приёмку новой системы.
+**Tests on the PC, no board needed:** see [Tests/README.md](Robot_v2/Tests/README.md). On 2026-12-24
+209 of 209 pass.
 
-## Структура репозитория
+**All four images** (normal, G0 for the logic analyzer, fault injection, load measurement), from the
+folder `Robot_v2`: `python -I Tests/target/build_g0_pair_probe.py --profile all`
+
+**Bench tool** to talk to the board: `Robot_v2/Tools/motor_bench.py`. This example only listens and
+sends nothing: `python Robot_v2/Tools/motor_bench.py --port COM3 status`
+
+## History
+
+This part is about the old robot. **Do not use it for wiring.** The current pins are in the table above.
+
+- The first version used an L298N driver, motor A on PB0/PB1, motor B on PC4/PC5 and EN jumpers. Its
+  demo waited 1 s, drove for 2 s and stopped. Do not use its EN wiring, power or sequence with the
+  IBT-2 modules.
+- Two motor signals moved from PB4/PB5 to PC4/PC5, because PB4 is a JTAG pin and the motor moved for a
+  moment during reset. These pins have nothing to do with the left motor of today (TIM1).
+- `MOTOR_GPIO_Port` was once defined twice, and the second definition replaced the first. So every
+  motor must keep its own port and pin names.
+- A USB power bank switched itself off, and the board restarted again and again. Check the board supply on
+  the real robot. After a restart EN must stay off, and the motors must not start on their own.
+
+Old commits: `4958b85` added the motor PWM, the TIM4 encoder and the TIM6 time base. `f8b2e5f` added the
+left motor on TIM1 and an optional test flag. A commit proves a code change, not a hardware check.
+
+## Folders
 
 ```text
-README.md                              этот документ, Git root
+README.md                              this file, Git root
+docs/                                  photos of the robot
+.github/workflows/ci.yml               build and tests on GitHub
 Robot_v2/
-  Robot_v2.ioc                          конфигурация STM32CubeMX
-  CMakeLists.txt, CMakePresets.json     сборка прошивки; cmake/ создаёт CubeMX
-  build.ps1, BUILD.md                   скрипт сборки и инструкция
+  Robot_v2.ioc                          STM32CubeMX settings
+  CMakeLists.txt, CMakePresets.json     firmware build; CubeMX makes cmake/
+  build.ps1, BUILD.md                   build script and guide
   Core/Inc/, Core/Src/, Core/Startup/   STM32 firmware
-  Drivers/, Middlewares/                HAL/CMSIS/FreeRTOS
-  Tests/                                тесты на компьютере; Tests/target/ — тестовые прошивки
-  Tools/                                скрипты разбора записей логического анализатора
-  ARCHITECTURE_PLAN.md                  план будущей архитектуры (Pi 5, ROS 2)
-  BTS7960_WIRING.md                     текущая карта и статус подключений
-  .specify/                            Spec Kit, конституция и project-local feature pointer
-  specs/001-safe-motor-control/         спецификация, план, задачи и доказательства
+  Drivers/, Middlewares/                HAL, CMSIS, FreeRTOS
+  Tests/                                tests on the PC; Tests/target/ has the test images
+  Tools/                                bench tool, scripts for logic analyzer files
+  ARCHITECTURE_PLAN.md                  plan for the Pi 5 and ROS 2
+  BTS7960_WIRING.md                     wiring and its status
+  .specify/                             Spec Kit and project rules
+  specs/001-safe-motor-control/         specification, plan, tasks and test results
 ```

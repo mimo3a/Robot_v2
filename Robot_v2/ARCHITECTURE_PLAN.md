@@ -1,119 +1,112 @@
-# План будущей архитектуры Robot V2
+# Plan for the future Robot V2
 
-Статус: **план**, согласован с владельцем 2026-12-16. Ничего из разделов про Raspberry Pi
-и ROS 2 ещё не сделано и не проверено. Текущая работа идёт по фиче
+Status: **a plan**, agreed with the owner on 2026-12-16. Nothing about the Raspberry Pi and ROS 2 is
+built or tested yet. The current work is the feature
 [001-safe-motor-control](specs/001-safe-motor-control/tasks.md).
 
-## Общая картина
+## Overview
 
-Робот делится на два уровня. Каждый делает своё дело.
+The robot has two levels. Each one has its own job.
 
 ```text
-┌───────────────────────── Raspberry Pi 5, 8 ГБ ─────────────────────────┐
+┌───────────────────────── Raspberry Pi 5, 8 GB ─────────────────────────┐
 │ Ubuntu 24.04 + ROS 2 Jazzy                                             │
 │                                                                        │
-│  камера + AI HAT+ (Hailo) ──> распознавание объектов                   │
-│  лидар / камера глубины   ──> SLAM Toolbox (карта) ──> Nav2 (маршрут)  │
+│  camera + AI HAT+ (Hailo) ──> finds objects                            │
+│  lidar / depth camera     ──> SLAM Toolbox (map) ──> Nav2 (route)      │
 │                                                         │              │
 │                              diff_drive_controller (ros2_control)      │
-│                              скорость робота -> скорость колёс,        │
-│                              одометрия по энкодерам                    │
+│                              robot speed -> wheel speeds,              │
+│                              odometry from the encoders                │
 │                                                         │              │
-│                              драйвер связи (hardware interface)        │
+│                              link driver (hardware interface)          │
 └─────────────────────────────────────────────────────────┬──────────────┘
                                                           │ UART, 3.3 V,
-                                                          │ наш протокол
+                                                          │ our protocol
 ┌─────────────────────────── STM32F407 Discovery ─────────┴──────────────┐
 │ FreeRTOS                                                               │
-│  связь (кадры, CRC, сеансы, номера команд) -> управление моторами      │
-│  -> два BTS7960 -> моторы JGB37-520;  энкодеры TIM2 / TIM4             │
-│  сторожевой таймер, аварийное выключение, 500 мс на каждую команду     │
+│  link (frames, CRC, sessions, command numbers) -> motor control        │
+│  -> two BTS7960 -> JGB37-520 motors;  encoders TIM2 / TIM4             │
+│  watchdog, emergency switch-off, 500 ms for every command              │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Роль STM32: простая и безопасная «плата моторов»
+## The STM32: a simple and safe motor board
 
-Делает:
-- принимает команды MOVE / STOP по UART и отвечает ACK;
-- ставит оба колеса, торможение, выключение;
-- читает энкодеры и отдаёт их значения (телеметрия);
-- следит за безопасностью **сама**, не надеясь на Raspberry Pi:
-  - без новой команды моторы выключаются через 500 мс;
-  - STOP важнее любой команды MOVE;
-  - сторожевой таймер (IWDG) перезапускает плату, если она зависла;
-  - при аварии все EN (разрешения драйверов) сразу выключаются.
+It does this:
+- takes MOVE / STOP commands over UART and answers with ACK;
+- drives both wheels, brakes them and switches them off;
+- reads the encoders and sends their values (telemetry);
+- keeps the robot safe **on its own**, without trusting the Raspberry Pi:
+  - without a new command the motors go off after 500 ms;
+  - STOP is more important than any MOVE;
+  - the watchdog (IWDG) restarts the board if it hangs;
+  - after a fault all EN pins (driver enable) go off at once.
 
-Не делает: навигацию, карты, камеру, планирование маршрута. Это всё на Raspberry Pi.
+It does not do navigation, maps, camera or route planning. That is the job of the Raspberry Pi.
 
-Почему так: если Raspberry Pi зависнет, перезагрузится или потеряет связь, моторы всё
-равно остановятся. Безопасность не зависит от сложной программы на Pi.
+Why: if the Raspberry Pi hangs, restarts or loses the link, the motors still stop. Safety does not
+depend on a complex program on the Pi.
 
-## Роль Raspberry Pi 5: «мозг» робота
+## The Raspberry Pi 5: the brain of the robot
 
-| Что | Чем | Примечание |
+| What | With | Note |
 |-----|-----|------------|
-| Система | Ubuntu 24.04 | Официально поддерживается на Pi 5 |
-| ROS 2 | Jazzy | Версия с долгой поддержкой (до 2029) |
-| Управление колёсами | `ros2_control` + `diff_drive_controller` | Стандарт для робота с двумя колёсами |
-| Карта | SLAM Toolbox | Нужен лидар или камера глубины |
-| Навигация | Nav2 | Едет по карте, объезжает препятствия |
-| Камера с AI | Raspberry Pi AI HAT+ (Hailo) | Распознавание идёт на ускорителе, процессор свободен |
-| Просмотр | RViz на обычном компьютере по сети | На Pi не нужен |
+| System | Ubuntu 24.04 | Officially supported on the Pi 5 |
+| ROS 2 | Jazzy | Long support (until 2029) |
+| Wheel control | `ros2_control` + `diff_drive_controller` | The standard for a robot with two driven wheels |
+| Map | SLAM Toolbox | Needs a lidar or a depth camera |
+| Navigation | Nav2 | Follows the map and drives around obstacles |
+| AI camera | Raspberry Pi AI HAT+ (Hailo) | The accelerator finds the objects, so the processor stays free |
+| Viewer | RViz on a normal PC over the network | Not needed on the Pi |
 
-## Связь Raspberry Pi ↔ STM32
+## Link between the Raspberry Pi and the STM32
 
-- Провода: UART, уровни 3.3 V с обеих сторон (на Pi 5 это GPIO14/GPIO15),
-  общая земля. Подключение нужно проверить перед первым запуском.
-- Протокол: наш, описан в [contracts/motor-link.md](specs/001-safe-motor-control/contracts/motor-link.md).
-  Он уже написан и проверен тестами (T027–T030).
-- На Pi нужен **драйвер связи** для `ros2_control` (hardware interface). Он:
-  - переводит команды `diff_drive_controller` в кадры MOVE / STOP;
-  - читает телеметрию энкодеров и отдаёт её ROS для одометрии.
-- Сначала с платой будет говорить программа на ПК (T034, Python). Драйвер для ROS 2
-  потом можно сделать на её основе.
+- Wires: UART with 3.3 V levels on both sides (GPIO14/GPIO15 on the Pi 5) and a common ground.
+  Check the wiring before the first start.
+- Protocol: our own, see [contracts/motor-link.md](specs/001-safe-motor-control/contracts/motor-link.md).
+  It is written, tested on the PC and checked on the board with a UART adapter (T027–T043).
+- The Pi needs a **link driver** for `ros2_control` (a hardware interface). It:
+  - turns the commands of `diff_drive_controller` into MOVE / STOP frames;
+  - reads the encoder telemetry and gives it to ROS for the odometry.
+- For now a Python program on the PC talks to the board (`Tools/motor_bench.py`, T034). The ROS 2 driver
+  can be based on it later.
 
-## Отвергнутые варианты и почему
+## Options we did not choose
 
-| Вариант | Почему не выбран |
+| Option | Why not |
 |---------|------------------|
-| MAVLink | Сделан для дронов и автопилотов; ROS 2 не использует его напрямую |
-| micro-ROS на STM32 | Тяжёлый: нужна динамическая память, 20–30+ КБ, сложная сборка через Docker. Можно вернуться к нему позже, если STM32 должен стать полноценным узлом ROS |
-| Modbus RTU | Нет номеров команд и защиты от повторов, команды и телеметрия только опросом |
-| CAN / CANopen | Нужно дополнительное железо на обеих платах |
-| USB Host на STM32 | Удалён 2026-12-16: не нужен, его задача однажды уже уронила прошивку |
+| MAVLink | Made for drones and autopilots; ROS 2 does not use it directly |
+| micro-ROS on the STM32 | Heavy: needs dynamic memory, 20–30+ KB and a complex build with Docker. We can look at it again if the STM32 must become a full ROS node |
+| Modbus RTU | No command numbers and no protection against repeats; commands and telemetry only by polling |
+| CAN / CANopen | Needs extra hardware on both boards |
+| USB Host on the STM32 | Removed on 2026-12-16: not needed, and its task once crashed the firmware |
 
-## Открытые вопросы (решить позже)
+## Open questions (decide later)
 
-1. **Скорость колёс, а не проценты.** `diff_drive_controller` и Nav2 задают скорость
-   (радианы в секунду), а наша команда MOVE задаёт проценты мощности. Нужен регулятор
-   скорости (PID) по энкодерам. Лучше на STM32: она ближе к энкодерам и моторам и работает
-   чаще. Это будущая отдельная задача с изменением протокола.
-2. **Частота.** Сейчас MOVE и телеметрия идут 10 раз в секунду. Для хорошей одометрии
-   ROS часто работает с частотой 50–100 Гц. Повышение частоты меняет протокол и расчёт
-   нагрузки на UART, поэтому это нужно решать через спецификацию.
-3. ~~**Билет перед каждой MOVE.**~~ Решено 2026-12-16: билеты для движения убраны.
-   Драйвер на Pi должен отправлять только самую свежую команду и не копить очередь.
-4. **Датчики для карты:** какой лидар или камера глубины.
-5. **Гироскоп (IMU):** отдельный модуль. Акселерометр на плате Discovery не используется:
-   его запуск убран 2026-12-16. Если будущий модуль сядет на те же ножки SPI1, вывод PE3
-   нужно перевести в высокий уровень.
-6. **Питание Raspberry Pi 5:** нужен стабильный источник 5 V, 5 A, отдельно от моторов.
+1. **Wheel speed instead of percent.** `diff_drive_controller` and Nav2 ask for a speed (radians per
+   second), but our MOVE command sets the motor power in percent. We need a speed controller (PID) that
+   uses the encoders. The STM32 is the better place: it is closer to the encoders and motors and runs more
+   often. This is a separate future task, and it changes the protocol.
+2. **Rate.** MOVE and telemetry now run 10 times per second. For good odometry ROS often uses 50–100 Hz.
+   A higher rate changes the protocol and the UART load, so it must be decided in a specification.
+3. ~~**A ticket before every MOVE.**~~ Decided on 2026-12-16: no more tickets for motion.
+   The driver on the Pi must send only the newest command and must not build a queue.
+4. **Sensors for the map:** which lidar or depth camera.
+5. **Gyroscope (IMU):** a separate module. The accelerometer on the Discovery board is not used: its start
+   code was removed on 2026-12-16. If a new module uses the same SPI1 pins, pin PE3 must be set High.
+6. **Power for the Raspberry Pi 5:** it needs a stable 5 V, 5 A supply, separate from the motors.
 
-## Порядок работы
+## Order of work
 
-1. Закончить фичу 001 (безопасное управление моторами):
-   - T033: подключить связь к прошивке;
-   - T034: программа на ПК для связи с платой;
-   - T035: проверка связи;
-   - T036–T040: энкодеры и телеметрия;
-   - T041–T049: завершающие задачи фичи.
-2. Проверки на плате: G0 без питания моторов (осциллограф), затем разрешённые испытания
-   с питанием (G2).
-3. Raspberry Pi 5: установить Ubuntu 24.04 и ROS 2 Jazzy, подключить UART, проверить связь
-   программой с ПК.
-4. Регулятор скорости колёс и одометрия (новая фича со спецификацией).
-5. Драйвер для `ros2_control` на Pi, `diff_drive_controller`, езда по командам скорости.
-6. Лидар, SLAM Toolbox, Nav2.
-7. Камера и AI HAT+.
+1. Finish feature 001 (safe motor control):
+   - T001–T043: firmware, link, encoders, telemetry and checks without motor power. **Done.**
+   - T044–T049: electrical checks, first motor runs and the final tasks. Open.
+2. Raspberry Pi 5: install Ubuntu 24.04 and ROS 2 Jazzy, connect the UART and check the link with the
+   bench tool from the PC.
+3. Wheel speed controller and odometry (a new feature with its own specification).
+4. Driver for `ros2_control` on the Pi, `diff_drive_controller`, driving by speed commands.
+5. Lidar, SLAM Toolbox, Nav2.
+6. Camera and AI HAT+.
 
-Каждый новый этап — отдельная фича через Spec Kit: спецификация, план, задачи, тесты.
+Every new step is a separate Spec Kit feature: specification, plan, tasks and tests.

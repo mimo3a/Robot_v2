@@ -1,132 +1,120 @@
-﻿# Robot V2: два двигателя и два BTS7960 / IBT-2
+﻿# Robot V2: two motors and two BTS7960 / IBT-2 modules
 
-Обновлено: 2026-11-01. Пути ниже заданы относительно Git root `C:/RaspberryPI/Robot_v2`;
-проект STM32 находится в `Robot_v2/`.
+Updated: 2026-12-24. The STM32 project is in `Robot_v2/` inside the Git root.
 
-Это актуальная карта конфигурации и известных подключений, а не протокол новых физических
-испытаний. Каждый JGB37-520 управляется своим полным IBT-2 H-мостом.
-Источники: `Robot_v2/Robot_v2.ioc`, `Robot_v2/Core/Inc/main.h`,
-`Robot_v2/Core/Src/main.c` и явно отмеченные сообщения пользователя о проверках.
+This file shows the current pins and the known connections. It is not a record of new hardware tests, and
+it does not allow a motor run. Each JGB37-520 motor has its own complete IBT-2 module (H-bridge).
+Sources: `Robot_v2.ioc`, `Core/Inc/main.h`, `Core/Src/main.c` and reports of the owner, marked as such.
 
-## Двигатели: стороны и отдельные сигналы
+Words used here:
+- **EN**: driver enable pin (R_EN and L_EN on the module).
+- **PWM**: pulse-width modulation. It sets the motor power (RPWM and LPWM on the module).
+- **Pull-down**: a resistor to GND that keeps a pin Low when nobody drives it.
 
-| Вход модуля | Правый двигатель | Левый двигатель |
+## Motors
+
+| Module pin | Right motor | Left motor |
 |-------------|------------------|-----------------|
 | RPWM | PB0, TIM3_CH3 | PE9, TIM1_CH1 |
 | LPWM | PB1, TIM3_CH4 | PE11, TIM1_CH2 |
 | R_EN | PD0 | PD2 |
 | L_EN | PD1 | PD3 |
-| M+ / M- | Клеммы правого JGB37-520 | Клеммы левого JGB37-520 |
-| B+ / B- | Отдельное моторное питание; фактическое напряжение подтвердить | То же требование |
-| VCC | Логическое питание по схеме/маркировке именно этого модуля | То же требование |
-| GND | Общая сигнальная земля STM32, модуля и питания | То же требование |
+| M+ / M- | Terminals of the right JGB37-520 | Terminals of the left JGB37-520 |
+| B+ / B- | Separate motor supply; measure the real voltage | The same |
+| VCC | Logic supply, as marked on this module | The same |
+| GND | Common signal ground of the STM32, the module and the supply | The same |
 
-Распиновка соответствует коду/ioc. Пользователь сообщил, что вращение обоих двигателей
-проверено. В рамках этой правки документа новые измерения/проверки подключения не выполнялись.
-Названия Forward/Reverse не заменяют проверку физического направления при данной полярности
-клемм; стороны колёс и известную калибровку не менять без проверки.
+The pins match the code and the CubeMX file. The owner reported that both motors turned in an early test.
+The names Forward and Reverse do not replace a check of the real direction. Do not swap the wheel sides
+or change the known calibration without a check.
 
-Каждый EN подключается к своему указанному GPIO. Не соединять R_EN/L_EN между собой,
-когда они управляются отдельными выходами STM32; не объединять EN разных модулей и не
-подтягивать их к постоянным 5 V. Все четыре EN PD0–PD3 должны оставаться управляемыми.
-Прежние назначения PC4/PC5 для второго мотора и PB4/PB5 для EN не относятся к этой конфигурации.
+Rules for EN:
+- Connect every EN pin to its own STM32 pin from the table.
+- Do not connect R_EN and L_EN to each other.
+- Do not connect the EN pins of different modules to each other.
+- Do not tie EN to a constant 5 V. The STM32 must control all four pins PD0–PD3.
 
-PWM обоих двигателей по текущим настройкам составляет 10 кГц:
+The old pins PC4/PC5 for the second motor and PB4/PB5 for EN do not belong to this robot.
+
+Both motors use 10 kHz PWM. This is calculated from the settings:
 
 - TIM3: 84 MHz / (83 + 1) / (99 + 1).
 - TIM1: 168 MHz / (167 + 1) / (99 + 1).
 
-Это расчёт конфигурации, не новая осциллограмма. HAL timebase — TIM6, его назначение сохранить.
+TIM6 is the HAL time base. Do not use it for anything else.
 
-## Энкодеры: конфигурация и сообщения о ручной проверке
+## Encoders
 
-| Сигнал | Правый энкодер | Левый энкодер |
+| Signal | Right encoder | Left encoder |
 |--------|----------------|---------------|
 | A / C1 | PB6, TIM4_CH1 (AF2) | PA15, TIM2_CH1 (AF1) |
 | B / C2 | PB7, TIM4_CH2 (AF2) | PB3, TIM2_CH2 (AF1) |
-| Реализация | TIM4 настроен и запускается | TIM2 настроен в T006, запускается с T008 |
-| Физическая проверка | Пользователь сообщил о подключении и отдельном ручном счёте | Пользователь сообщил о подключении и отдельном ручном счёте |
-| Отсчёты на оборот выходного вала | Около 1320; последний raw delta вперёд −1320 | Около 1322; последний raw delta вперёд +1322 |
-| Знак модуля robot_encoder | −1, вперёд положительный результат | +1, соответствует сообщению пользователя |
+| Check by hand | Done by the owner (T010, T040) | Done by the owner (T010, T040) |
+| Counts per turn of the output shaft | About 1320 | About 1322 |
+| Raw counter when the wheel turns forward | Goes down (−1320) | Goes up (+1322) |
+| Sign in `robot_encoder` | −1, so forward is positive | +1, forward is positive |
 
-PA15 и PB3 имеют функции JTAG/trace. Для TIM2 использовать SWD на PA13/PA14,
-освободить PA15 от JTAG и PB3 от JTAG/SWO, проверить реальные соединения и нагрузки платы.
-Числа получены из сообщений пользователя о ручной проверке через debugger, не измерены
-агентом; это приблизительные отдельные значения. Полный статус процедуры T010 и ещё
-неподтверждённые условия — в specs/001-safe-motor-control/validation.md.
-Пользователь подтвердил снятое моторное питание, обратное направление и одновременный
-независимый счёт. Уточнено: вперёд левый raw-счётчик растёт, правый уменьшается.
-Программные знаки +1 слева и −1 справа соответствуют этой проверке. T010 закрыта
-по подтверждениям пользователя; максимальная частота и силовой допуск не подтверждены.
-Напряжение питания энкодеров, тип выходов и необходимые pull-up/level shifting подтвердить
-по конкретному мотору/энкодеру до подключения. Не подавать непроверенные уровни на MCU.
-Раннюю ручную проверку энкодеров выполнять по отдельной программе без моторного питания;
-UART-протокол и RNG для наблюдения через debugger не требуются.
+- The checks were done without motor power: both directions, and both encoders at the same time.
+- The numbers are approximate. Do not use the value of one wheel for the other.
+- The highest encoder speed is not checked yet (T046).
+- PA15 and PB3 are also JTAG/SWO pins. Here TIM2 uses them, so debug over SWD (PA13/PA14).
+- Before you connect an encoder, check its supply voltage and its output type, and if it needs pull-up
+  resistors or a level shifter. Do not put an unknown voltage on an STM32 pin.
 
-## Питание и reset
+Details: [validation.md](specs/001-safe-motor-control/validation.md).
 
-Фактическое напряжение моторного питания НЕ подтверждено. Ранее обсуждавшиеся 12 V
-не являются измеренным значением и не должны автоматически становиться параметром стенда.
-До силовой проверки измерить питание и сопоставить его с мотором, IBT-2 и условиями нагрузки.
+## Power and reset
 
-- Моторы питаются от отдельного моторного источника, не от логической шины STM32.
-- Подтвердить логическое питание конкретного IBT-2 и совместимость его входного буфера
-  с 3.3 V управляющими сигналами STM32; при необходимости предусмотреть level shifter.
-- Подтвердить общую землю и допустимые уровни энкодеров/драйверов.
-- На всех четырёх EN необходимы внешние pull-downs, удерживающие Low во время reset,
-  когда STM32 ещё не управляет выводами. Их наличие и действие физически не проверены здесь.
-- Должно быть доступно независимое снятие моторного питания. R_IS/L_IS текущая прошивка
-  не использует; из неё нельзя выводить наличие измеренного тока/защиты на уровне приложения.
+The real motor voltage is **NOT confirmed**. 12 V was only discussed, not measured. Measure the supply before
+the first run with motor power and compare it with the motor, the IBT-2 and the load.
 
-## Текущая прошивка и планируемый BRAKE — разные вещи
+- The motors use a separate motor supply, not the logic supply of the STM32.
+- Check the logic supply of your IBT-2 module, and that its input accepts the 3.3 V signals of the STM32.
+  If it does not, use a level shifter.
+- Check the common ground and the signal levels of the encoders and drivers.
+- All four EN pins need external pull-downs. They keep EN Low during reset, when the STM32 does not
+  drive the pins yet. Their presence and effect are not measured yet (T044).
+- There must be a separate way to cut the motor power.
+- The firmware does not use R_IS / L_IS. So it does not measure the motor current and cannot protect
+  the motor from too much current.
 
-В обычной сборке `LEFT_MOTOR_TEST` остаётся **0**. С T015 motorTask проверяет аппаратную
-инициализацию и создаёт состояние INIT_DISABLED; автоматических STOP/MOVE и движения нет,
-чтение обоих энкодеров продолжается. Полная production readiness ещё не подтверждена.
-Старая демонстрация «1 s ожидания, 2 s полного хода» больше не описывает обычную сборку.
+## DISABLED and BRAKE are different
 
-Стартовые `Motor_Stop()` / `LeftMotor_Stop()` до запуска планировщика снимают EN и очищают PWM compare:
-это **DISABLED**, допускающий механический выбег, а не постоянный электрический BRAKE.
-`Error_Handler()` снимает PD0–PD3 при доступном clock GPIOD; это только существующая часть
-аварийного пути, не доказательство завершённых fault/watchdog/timing испытаний. Само снятие
-EN не означает, что периферийный таймер перестал генерировать PWM.
-
-Планируемый нормальный STOP должен выбирать постоянный электрический BRAKE. Для обычной
-схемы двух BTS7960 условная таблица такова; соответствие буфера/выходов именно этих модулей
-нужно подтвердить до силовой проверки:
-
-| Режим | R_EN / L_EN | RPWM / LPWM | Статус |
+| Mode | R_EN / L_EN | RPWM / LPWM | Effect |
 |-------|-------------|-------------|--------|
-| DISABLED | Low / Low | Stop очищает оба compare | Существующий Stop-путь |
-| BRAKE | High / High | Low / Low после подтверждённого commit | STOP/readiness реализованы T015 и проверены на host; в обычной сборке команды пока не принимаются, физическая проверка открыта |
+| DISABLED | Low / Low | 0 / 0 | The driver is off. The motor can roll on |
+| BRAKE | High / High | Low / Low, after the timer has really taken the new value | The driver brakes the motor electrically |
 
-Будущий BRAKE выбирает электрическое динамическое торможение, но **не гарантирует удержания
-на уклоне, механической неподвижности или одновременной реакции колёс**. Не использовать
-встречный привод как замену торможению. При переходе сначала inhibit, затем подтверждённый
-безопасный commit PWM и только потом разрешение; запись CCR=0 сама по себе не доказывает
-новое состояние фактических выходов.
+- After the start both motors are DISABLED. They never start on their own. `LEFT_MOTOR_TEST` is **0**
+  in the normal build.
+- `Motor_Stop()` and `LeftMotor_Stop()` run before the scheduler starts. They give DISABLED, not BRAKE.
+- A STOP command over the UART selects BRAKE. This was checked on the PC and on the board without motor
+  power (the board answered BRAKE; the pin levels were not measured in that test). **Real braking of a motor is not checked yet** (T045).
+- The table is for the usual circuit with two BTS7960 chips. Check that your modules work like this
+  before you use motor power.
+- After a fault `Error_Handler()` sets PD0–PD3 Low. The PWM timers may keep running, but the drivers are off.
+- BRAKE does **not** promise that the robot holds on a slope, stands still, or that both wheels react at
+  the same moment.
+- Never drive backwards instead of braking.
+- A mode change has a fixed order: EN off, then the new PWM values, wait until the timers use them, then
+  EN on. Writing 0 to the timer register alone does not prove that the output pin is already Low.
 
-## Согласованные цели и границы допуска
+## Requirements and limits
 
-Это требования к будущей реализации, не заявленные результаты текущей платы:
+- A normal STOP of a working system gives BRAKE and keeps it. A fault, a reset or an old MOVE during DRIVE
+  gives DISABLED. If the link is lost after an accepted STOP, BRAKE stays.
+- If the control makes no progress, all EN pins PD0–PD3 must really be Low within 200 ms, with the watchdog
+  time and the reset included. Measured on the test image without motor power: at most 82.7 ms (T024).
+- The PWM and EN signals of the two wheels (TIM1 / TIM3) must change within 1 ms of each other. Measured on
+  the test image without motor power: 7.0–7.5 µs (T016). The emergency switch-off does not wait for the timers.
+- Before any motor power: a measured supply voltage, checked pull-downs, the real circuit and levels of the
+  module, and limits for current and heat.
+- First motor runs: only by the limited rules **G1**, approved by the owner on 2026-12-24, and only after T044.
+  The rules are in the [hardware contract](specs/001-safe-motor-control/contracts/hardware.md).
+- Full acceptance (**G2**) also needs both encoders and a proven limit for the encoder speed.
 
-- Обычный STOP при исправной готовой системе — постоянный BRAKE; fatal/reset и истечение
-  MOVE во время DRIVE — DISABLED. Потеря связи после принятого STOP сама не снимает BRAKE.
-- Потеря подтверждённого прогресса управления: все EN PD0–PD3 фактически Low за <=200 ms,
-  включая IWDG timeout и reset/output delay. Исправный DISABLED тоже подтверждает прогресс.
-  IWDG prescaler32/reload79 остаётся кандидатом до проверки LSI/startup/worst-case отключения.
-- Принятие пары команд неделимо в ПО; physical skew PWM/EN TIM1/TIM3 <=1 ms проверяется
-  по сигналам, не по записи регистров. Emergency inhibit не ждёт синхронизации таймеров.
-- Перед powered приёмкой нужны измеренное питание, проверенные reset pull-downs, реальная
-  схема/уровни модуля, токовые и тепловые пределы. Полный G2 требует обоих энкодеров и
-  доказанных sampling bounds; отдельный ограниченный G1 ещё не согласован.
-
-Подробные требования и программы проверки:
-[hardware contract](specs/001-safe-motor-control/contracts/hardware.md),
-[спецификация](specs/001-safe-motor-control/spec.md),
-[validation record](specs/001-safe-motor-control/validation.md).
-Даташит полумоста не заменяет схему конкретного IBT-2:
+More: [hardware contract](specs/001-safe-motor-control/contracts/hardware.md),
+[specification](specs/001-safe-motor-control/spec.md),
+[log of checks](specs/001-safe-motor-control/validation.md).
+The chip datasheet does not replace the circuit of your IBT-2 module:
 [Infineon BTS7960](https://www.infineon.com/assets/row/public/documents/10/57/infineon-bts7960-ds-en.pdf).
-
-Корневой README.md актуализирован в T003; прежняя L298N-конфигурация выделена там как история. Этот документ не разрешает запуск двигателей и не подтверждает физическую
-приёмку. Исходники/ioc и подключения при выполнении T002 не изменялись.
