@@ -12,6 +12,8 @@ Commands:
   open       HELLO -> OFFER -> OPEN -> OPENED. Prints the session.
   move       Opens a session, sends MOVE 10 times per second for the given
              time, then sends STOP. The wheels stay braked after that.
+             Refuses more than 20 % or 2000 ms (the G1 limits for the first
+             motor runs) unless --above-g1-limits is given.
   stop       Opens a session and sends STOP (BRAKE), then listens.
   self-test  Protocol checks. Needs --no-motor-power: run it only with the
              motor power removed. It sends no MOVE with a speed above 0.
@@ -61,6 +63,10 @@ ACK_TIMEOUT_S = 0.100         # wait this long for the ACK of one MOVE
 REPLY_TIMEOUT_S = 0.300       # wait this long for OFFER, OPENED or a STOP ACK
 MAX_MISSED_ACKS = 3           # give up after this many MOVE frames in a row without ACK
 MAX_DURATION_MS = 10000       # longest move this tool allows in one run
+# Limits for the first motor runs (G1, contracts/hardware.md). A typing mistake
+# such as 100 instead of 10 must not start a motor at full power.
+G1_MAX_PERCENT = 20
+G1_MAX_DURATION_MS = 2000
 MAX_OBSERVE_MS = 600000       # longest listening time
 MAX_PRINT_EVERY = 100         # status --print-every: show at most every 100th set
 
@@ -1137,6 +1143,9 @@ def build_parser():
     move.add_argument("--right", type=int, required=True, help="-100..100 percent")
     move.add_argument("--duration-ms", type=int, required=True,
                       help=f"1..{MAX_DURATION_MS} ms")
+    move.add_argument("--above-g1-limits", action="store_true",
+                      help=f"allow more than {G1_MAX_PERCENT} percent or {G1_MAX_DURATION_MS} ms; "
+                           "only after an owner decision")
 
     stop = commands.add_parser("stop", help="send STOP (BRAKE), then listen")
     stop.add_argument("--observe-ms", type=int, default=0)
@@ -1154,6 +1163,19 @@ def build_parser():
     return parser
 
 
+def check_g1_limits(args):
+    """Refuse a move above the G1 limits. Returns the problem as text, or None."""
+    if args.above_g1_limits:
+        return None
+    if abs(args.left) > G1_MAX_PERCENT or abs(args.right) > G1_MAX_PERCENT:
+        return (f"G1 allows at most {G1_MAX_PERCENT} percent per wheel. Nothing was sent. "
+                "To go higher on purpose, add --above-g1-limits")
+    if args.duration_ms > G1_MAX_DURATION_MS:
+        return (f"G1 allows at most {G1_MAX_DURATION_MS} ms per run. Nothing was sent. "
+                "To drive longer on purpose, add --above-g1-limits")
+    return None
+
+
 def check_arguments(args):
     """Returns an error text, or None when the arguments are fine.
     Runs before the port is opened, so wrong input never reaches the board."""
@@ -1164,6 +1186,7 @@ def check_arguments(args):
             return "--right must be -100..100"
         if args.duration_ms < 1 or args.duration_ms > MAX_DURATION_MS:
             return f"--duration-ms must be 1..{MAX_DURATION_MS}"
+        return check_g1_limits(args)
     if args.command == "status":
         if args.listen_ms < 0 or args.listen_ms > MAX_OBSERVE_MS:
             return f"--listen-ms must be 0..{MAX_OBSERVE_MS}"

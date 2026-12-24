@@ -172,8 +172,10 @@ power (T044) must be done and recorded first.
 The values 1 A, 10-20 % and 2 s are careful starting values, not measured limits. If the motor
 does not start, raise only one value at a time, in small steps, and write down the result
 before the next step. More than 20 % or more than 2 s needs a new owner decision here.
-Neither the firmware nor motor_bench.py enforces the G1 limits: motor_bench.py accepts up to
-100 % and 10 s. The person at the bench must check each command before it is sent.
+motor_bench.py move refuses more than 20 % or 2000 ms. The flag --above-g1-limits switches this
+check off and needs a new owner decision first. The firmware itself does not enforce the G1
+limits, and the tool does not check that only one wheel is used. The person at the bench must
+still read each command before it is sent.
 
 Switch the motor supply off at once when: the wheel turns before a command, turns the wrong way
 or does not stop; the supply reaches its current limit; something smells, smokes or gets too

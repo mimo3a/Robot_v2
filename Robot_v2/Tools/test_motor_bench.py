@@ -161,12 +161,47 @@ class ToolBehaviour(unittest.TestCase):
         # The port name is not real: these must fail before any open.
         self.assertEqual(motor_bench.main(["--port", "NO_PORT", "self-test"]), 2)
         self.assertEqual(motor_bench.main(
-            ["--port", "NO_PORT", "move", "--left", "101", "--right", "0", "--duration-ms", "100"]), 2)
+            ["--port", "NO_PORT", "move", "--left", "101", "--right", "0", "--duration-ms", "100",
+             "--above-g1-limits"]), 2)
         self.assertEqual(motor_bench.main(
             ["--port", "NO_PORT", "move", "--left", "10", "--right", "0", "--duration-ms", "0"]), 2)
         self.assertEqual(motor_bench.main(
             ["--port", "NO_PORT", "move", "--left", "10", "--right", "0",
-             "--duration-ms", str(motor_bench.MAX_DURATION_MS + 1)]), 2)
+             "--duration-ms", str(motor_bench.MAX_DURATION_MS + 1), "--above-g1-limits"]), 2)
+
+
+def move_problem(left, right, duration_ms, *extra):
+    """Check a move command as main() does, without opening a port."""
+    args = motor_bench.build_parser().parse_args(
+        ["--port", "NO_PORT", "move", f"--left={left}", f"--right={right}",
+         f"--duration-ms={duration_ms}", *extra])
+    return motor_bench.check_arguments(args)
+
+
+class MoveStaysInsideG1Limits(unittest.TestCase):
+    """The first motor runs: at most 20 % and 2000 ms (contracts/hardware.md, G1)."""
+
+    def test_exact_limits_are_allowed(self):
+        self.assertIsNone(move_problem(20, 0, 2000))
+        self.assertIsNone(move_problem(0, -20, 2000))
+
+    def test_one_percent_more_is_refused_on_each_wheel_and_direction(self):
+        self.assertIn("20 percent", move_problem(21, 0, 1000))
+        self.assertIn("20 percent", move_problem(-21, 0, 1000))
+        self.assertIn("20 percent", move_problem(0, 21, 1000))
+        self.assertIn("20 percent", move_problem(0, -21, 1000))
+
+    def test_one_millisecond_more_is_refused(self):
+        self.assertIn("2000 ms", move_problem(10, 0, 2001))
+
+    def test_flag_allows_more_but_never_above_the_hard_limits(self):
+        self.assertIsNone(move_problem(100, 0, 10000, "--above-g1-limits"))
+        self.assertIn("--left", move_problem(101, 0, 1000, "--above-g1-limits"))
+        self.assertIn("--duration-ms", move_problem(10, 0, 10001, "--above-g1-limits"))
+
+    def test_main_stops_before_the_port_opens(self):
+        self.assertEqual(motor_bench.main(
+            ["--port", "NO_PORT", "move", "--left", "100", "--right", "0", "--duration-ms", "1000"]), 2)
 
 
 class FakeClock:

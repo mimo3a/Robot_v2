@@ -1177,6 +1177,14 @@ Limit: the tests are compiled but have never run against a real implementation, 
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
 
+## G1 limits in the bench tool 2026-12-24
+
+motor_bench.py move now refuses more than 20 % per wheel or 2000 ms before it opens the port.
+--above-g1-limits switches this off; the hard limits (100 %, 10000 ms) stay. 5 new Python tests,
+52 in total, all PASS; host 196/196 PASS. Rule-break check: 5 changes, all caught (no sign
+handling, right wheel ignored, 20 % refused, wrong time limit, check removed). Tried on the link
+simulator only, not on the board. Firmware not changed.
+
 ## Firmware build moved from CubeIDE to CMake 2026-12-24
 
 Base commit 842d059, branch build/cmake-ci. Robot logic (.c/.h) was not changed. The only new
