@@ -12,17 +12,17 @@ From the STM32 project directory:
 C:/Python314/python.exe Tests/target/build_g0_pair_probe.py --profile both
 ```
 
-The builder uses installed CubeIDE GCC, discovers sources from Debug/objects.list,
-adds current application modules, and recompiles all52 normal/53 G0 sources into
-ignored Tests/build output. It never edits generated makefiles or flashes a board.
-For another installation supply `--toolchain-bin <installed GCC bin directory>`.
+The builder uses the CMake presets Debug (normal) and G0 with the GCC that the STM32Cube
+extension for VS Code installs. CMake decides which sources are compiled. Each run builds
+from zero into build/, then copies the checked image into ignored Tests/build output.
+It never flashes a board. For another GCC supply `--toolchain-bin <GCC bin directory>`.
 Each profile has build.log and manifest.json with status, compiler, source hashes,
 ELF SHA256 and symbol-exclusion checks. Use an image only if its manifest says PASS.
 
 - Test image: `Tests/build/g0-pair-probe/g0/Robot_v2_G0_PAIR_PROBE.elf`.
 - Normal image: `Tests/build/g0-pair-probe/normal/Robot_v2_NORMAL.elf`.
 - Test macro: `ROBOT_G0_PAIR_PROBE=1`. Normal build has no test symbols.
-- Test source is outside CubeIDE's normal Core/Drivers/Middlewares source roots.
+- CMakeLists.txt adds the test source only for the presets G0 and FaultInject.
 
 Normal images never include the probe. G0 main invokes the probe only from existing
 motorTask; it is the single normal output owner in this test profile. Fixed stimuli
@@ -98,8 +98,8 @@ Reset clears the snapshot, so record it before resetting or loading another imag
 ### Capture steps
 
 1. Physically remove motor power. Keep only the necessary MCU/logic power.
-2. In a separate CubeIDE Debug configuration, select the test ELF above as the
-   application. Avoid overwriting or confusing it with Debug/Robot_v2.elf.
+2. In VS Code select the debug configuration "F407: G0 test firmware (motor power OFF)"
+   and press F5. It builds, flashes and debugs build/G0/Robot_v2.elf.
    Loading/debugging is a separate user operation; the builder does not do it.
 3. Run to allow initialization, then Suspend while the probe is idle. Inspect
    `g0Probe.state` (0=WAIT), `g0Probe.arm` (0), `g0Probe.run_fault` (0).
@@ -111,7 +111,7 @@ Reset clears the snapshot, so record it before resetting or loading another imag
    samples per nominal100us PWM period. Verify the actual selected rate and that
    data were not dropped. These numbers are sampling arithmetic, not a claim of
    the clone's calibration/trigger capability.
-6. Resume with F8 and let the one-shot finish, without breakpoints or halts during
+6. Resume (F5 in VS Code) and let the one-shot finish, without breakpoints or halts during
    the timing capture. Then inspect `g0Probe.state=2` (DONE), `step=10`, `arm=0`,
    `last_result=0` (HW_OK). All four EN should be Low at the end of the trace.
 7. Save the raw capture (for example `.sr` if your program supports it), plus

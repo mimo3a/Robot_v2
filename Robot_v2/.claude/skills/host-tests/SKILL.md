@@ -12,15 +12,15 @@ No board, debugger or motor power is used.
 
 ## Tools
 
-CMake and CTest are not on PATH. Use the copies bundled with STM32CubeIDE:
+CMake and CTest are not on PATH. Use the copies that the STM32Cube extension for VS Code installs:
 
-```
-C:/STM/CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.externaltools.cmake.win32_1.1.200.202605190741/tools/bin/cmake.exe
-C:/STM/CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.externaltools.cmake.win32_1.1.200.202605190741/tools/bin/ctest.exe
+```powershell
+$bin = (Get-Item "$env:LOCALAPPDATA\stm32cube\bundles\cmake\4.*\bin" | Select-Object -Last 1).FullName
+$cmake = "$bin\cmake.exe"
+$ctest = "$bin\ctest.exe"
 ```
 
-If that folder is missing (for example after a CubeIDE update), search
-`C:/STM/CubeIDE` for `cmake.exe` and tell the user the new path.
+If that folder is missing, tell the user to install the extension.
 The C compiler is MSVC from Visual Studio 2022 Build Tools.
 
 ## Steps

@@ -1176,6 +1176,40 @@ Limit: the tests are compiled but have never run against a real implementation, 
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
 
+## Firmware build moved from CubeIDE to CMake 2026-12-24
+
+Base commit 842d059, branch build/cmake-ci. Robot logic (.c/.h) was not changed. The only new
+firmware file is Core/Src/freertos_debug.c: one constant that the debugger needs.
+
+CubeMX 6.16.0 (owner): Toolchain changed to CMake, code generated. git diff showed only
+TargetToolchain and UnderRoot in the .ioc, plus .mxproject. Core/, Drivers/ and Middlewares/
+did not change. The new startup file has the same code as the old one. Flash, RAM, CCMRAM,
+heap and stack sizes in STM32F407XX_FLASH.ld are the same as before.
+
+Built on Windows (GCC 13.3.1 from the STM32Cube extension), no warnings:
+- Debug, G0, FaultInject with build_g0_pair_probe.py --profile all: PASS.
+  normal f4a2b7c57dbc1056a47ca5ccbceb24374a5020668d7271da42390a1bd9ba54e4
+  g0 ab83a441494f7e5c41ef8afe1fcdb56528dc634a594bd1e12604a2a78dcaff57
+  fi 385304d885b426a00827eba91bab355c3a5bcade56273c24b343179276af2195
+- Release with build.ps1: builds. Do not use it on the board, its timing was never measured.
+- Normal image: text 47476 B, the CubeIDE image had 47464 B. nm shows the same symbols with
+  the same sizes. Only uxTopUsedPriority (4 B) is new.
+
+Tests: host 196/196 PASS with CMake from the VS Code extension. On a copy with an unused
+function added, both the builder and the CI build commands failed, as they must.
+
+Board check by the owner, 2026-12-24, build/Debug/Robot_v2.elf:
+- F5 in VS Code flashed the board and stopped in main (main.c line 257, screenshot).
+  Device name STM32F407VG works. Two files were needed first: .settings/bundles.store.json
+  and .settings/bundles-lock.store.json (list of ST debug tools, taken from Garden_mono).
+- motor_bench.py --port COM3 self-test --no-motor-power: 8 of 8 PASS, same as before.
+  The board was left in BRAKE.
+- Owner report: the breakpoint in motorTask (main.c line 896) stops the program, motorTask is
+  visible in the STM32Cube RTOS view, and LD4 blinks after the RESET button.
+
+Not checked yet: the workflow on GitHub and a second CubeMX generation. All board measurements above this date were made with CubeIDE builds. Do not count
+them as measurements of the CMake build.
+
 ## T040: telemetry check (in progress) 2026-12-17
 
 Host part: suite 196/196 PASS (telemetry 17, link_service 21, bench tool 1 = Python 47/47).

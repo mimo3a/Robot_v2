@@ -31,9 +31,12 @@ C:/Python314/python.exe Tests/target/build_g0_pair_probe.py --profile fi
 
 Image: `Tests/build/g0-pair-probe/fi/Robot_v2_FAULT_INJECT.elf`. Use it only if
 `fi/manifest.json` says PASS. The builder also checks that no fault-injection
-symbol is in the normal or the G0 image. Debug launch: **Robot_v2 Fault Inject**
-(same settings as Robot_v2 G0 Probe, including "Suspend watchdog counters while
-halted" = Enable, so the IWDG does not reset the MCU while the debugger halts it).
+symbol is in the normal or the G0 image.
+
+Debug configuration in VS Code: **F407: fault injection firmware (motor power OFF)**. It builds
+and flashes build/FaultInject/Robot_v2.elf (CMake preset FaultInject). Its setting
+`deviceStopWDGOnHalt` stops the IWDG (independent watchdog) while the debugger halts the MCU,
+so the watchdog does not reset it then.
 
 ## Wiring
 
@@ -56,11 +59,11 @@ interrupt output drives it.
 
 ## One run (repeat for each scenario; reset the board between runs)
 
-1. Start the "Robot_v2 Fault Inject" debug launch, press Resume (F8), then Suspend.
-2. In Expressions: `faultInjectProbe.scenario = N`, then `faultInjectProbe.arm = 0x57444731`.
+1. Start this debug configuration (F5), press Continue (F5), then Pause (F6).
+2. In the Debug Console or Watch view set: `faultInjectProbe.scenario = N`, then `faultInjectProbe.arm = 0x57444731`.
 3. For scenarios 2–5 also: `g0Probe.arm = 0x47303031`.
    For the staging fault instead: `g0Probe.run_fault = 1`, then `g0Probe.arm = 0x47303031`.
-4. Start the analyzer (2 MS/s, 10 s), then Resume (F8).
+4. Start the analyzer (2 MS/s, 10 s), then Continue (F5).
 5. Do not halt during the capture. Save as `LogicAnaliz/Session 3N fi-<name>.sal`.
 
 After a hang or fault the IWDG resets the MCU, so `faultInjectProbe` reads 0 again
