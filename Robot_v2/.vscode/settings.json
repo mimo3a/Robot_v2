@@ -1,0 +1,14 @@
+{
+    "cmake.sourceDirectory": "C:/RaspberryPI/Robot_v2/Robot_v2/Tests",
+    "cmake.configureOnOpen": false,
+    "cmake.automaticReconfigure": false,
+    "files.associations": {
+        "*.h": "c"
+    },
+    "clangd.arguments": [
+        "--query-driver=**/arm-none-eabi-gcc.exe"
+    ],
+    "stm32cube-ide-clangd.arguments": [
+        "--query-driver=**/arm-none-eabi-gcc.exe"
+    ]
+}

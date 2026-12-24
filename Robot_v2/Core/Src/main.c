@@ -19,22 +19,69 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
-#include "usb_host.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
 #include <string.h>
+#include "robot_encoder.h"
+#include "robot_control.h"
+#include "robot_link.h"
+#include "robot_link_stm32.h"
+#include "robot_link_service.h"
+#if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
+#include "robot_g0_pair_probe.h"
+#endif
+#if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
+#include "robot_fault_injection.h"
+#endif
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+#include "robot_load_measure.h"
+#endif
 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
+typedef struct
+{
+  uint32_t captured_tick_ms;
+  uint32_t sample_gap_ms;
+  uint32_t raw_left;
+  uint32_t raw_right;
+  RobotEncoder left;
+  RobotEncoder right;
+  RobotControl control;
+  uint32_t left_age_ms;
+  uint32_t right_age_ms;
+  bool left_stale;
+  bool right_stale;
+} EncoderDebugSnapshot;
+
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+/* Set to 1 only for a supervised left-wheel test. */
+#define LEFT_MOTOR_TEST 0
+#if LEFT_MOTOR_TEST
+#error "Legacy direct-PWM auto-test is disabled; supervised motion must use control."
+#endif
+#define ENCODER_SAMPLE_PERIOD_MS 10U
+/* Encoder evidence flags. Set one to true only after real proof on the board.
+ * HARDWARE_VERIFIED: the encoder wires and timer were checked by turning the wheel by hand.
+ *   Without it the firmware does not even store the raw counter value.
+ *   Left (TIM2, PA15/PB3): checked in T010 with the debugger, about +1322 counts per
+ *   forward turn; switched on for the telemetry check in T040 (owner decision 2026-12-17).
+ *   Right (TIM4, PB6/PB7): checked in T010, about -1320 counts per forward turn.
+ * RATE_VERIFIED: the highest encoder speed was proven to stay inside the counting limit.
+ *   Without it delta and position are never valid. Proof comes with motor power (T046). */
+#define LEFT_ENCODER_HARDWARE_VERIFIED true
+#define RIGHT_ENCODER_HARDWARE_VERIFIED true
+#define LEFT_ENCODER_RATE_VERIFIED false
+#define RIGHT_ENCODER_RATE_VERIFIED false
 
 /* USER CODE END PD */
 
@@ -44,11 +91,14 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
-I2C_HandleTypeDef hi2c1;
+IWDG_HandleTypeDef hiwdg;
 
-I2S_HandleTypeDef hi2s3;
+RNG_HandleTypeDef hrng;
 
-SPI_HandleTypeDef hspi1;
+TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim3;
+TIM_HandleTypeDef htim4;
 
 UART_HandleTypeDef huart2;
 
@@ -61,41 +111,60 @@ const osThreadAttr_t defaultTask_attributes = {
 };
 /* USER CODE BEGIN PV */
 
-/* L298N channel A: PB0 -> IN1, PB1 -> IN2. ENA jumper installed. */
-/* L298N channel B: PC4 -> IN3, PC5 -> IN4. ENB jumper installed. */
-#define MOTOR_A_IN1_Pin   GPIO_PIN_0
-#define MOTOR_A_IN2_Pin   GPIO_PIN_1
-#define MOTOR_A_GPIO_Port GPIOB
+static RobotControl motorControl; /* Only motorTask owns normal runtime outputs. */
 
-#define MOTOR_B_IN3_Pin   GPIO_PIN_4
-#define MOTOR_B_IN4_Pin   GPIO_PIN_5
-#define MOTOR_B_GPIO_Port GPIOC
+/* Bench link on USART2 (T033): parser, inbox, session and reply text.
+ * Only motorTask uses it, once per 10 ms cycle. Static, not on the stack,
+ * because it holds about 3 KB (frames and replies). */
+static RobotLinkService linkService;
 
-typedef enum
-{
-  MOTOR_STATE_WAITING,
-  MOTOR_STATE_FORWARD,
-  MOTOR_STATE_STOPPED
-} MotorState_t;
-
-static volatile MotorState_t motorState = MOTOR_STATE_WAITING;
+/* Boot ID of the bench link: a new random 32-digit hex number at every start
+ * (T029). Frames that carry an older boot ID, from before a restart, are
+ * refused later by the control task. bootIdReady is false when the RNG
+ * (random number generator) failed; then the bench link must stay closed,
+ * but motors and diagnostics keep working. Visible in the debugger. */
+static char bootId[ROBOT_LINK_ID_CHARS + 1u];
+static bool bootIdReady;
 
 osThreadId_t motorTaskHandle;
 const osThreadAttr_t motorTask_attributes = {
   .name = "motorTask",
-  .stack_size = 128 * 4,
+  /* 2048 bytes (T033). The deepest call chain is a MOVE from the bench link
+   * down to the timer commit: about 770 bytes measured with -fstack-usage
+   * (StartMotorTask -> robot_link_service_cycle -> robot_session_cycle ->
+   * handle_move -> robot_control_move -> robot_hw_apply_pair -> commit_pair
+   * -> robot_hw_port_commit -> UIF wait), plus up to 104 bytes when an
+   * interrupt saves the FPU (floating-point unit) registers on this stack.
+   * 1024 bytes would leave too little room; 2048 leaves more than half free.
+   * The FreeRTOS heap (15360 bytes) still has room: all four tasks together
+   * use about 4.7 KB. */
+  .stack_size = 2048,
   .priority = (osPriority_t) osPriorityNormal,
 };
+
+/* Для наблюдения в отладчике */
+/* Single writer: motorTask. No other task reads live int64 encoder state. */
+static RobotEncoder leftEncoder;
+static RobotEncoder rightEncoder;
+static volatile EncoderDebugSnapshot encoderSnapshot;
+/* Debugger: accept a copy only if sequence before/after is equal and even.
+ * Halted on an odd value means publication was interrupted; resume and retry.
+ * Volatile alone does not make a multiword snapshot coherent.
+ */
+static volatile uint32_t encoderSnapshotSequence = 0;
 
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
-static void MX_I2C1_Init(void);
-static void MX_I2S3_Init(void);
-static void MX_SPI1_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_TIM3_Init(void);
+static void MX_TIM4_Init(void);
+static void MX_TIM1_Init(void);
+static void MX_TIM2_Init(void);
+static void MX_IWDG_Init(void);
+static void MX_RNG_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -106,6 +175,71 @@ void StartMotorTask(void *argument);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+static void Encoder_CaptureAndPublish(void)
+{
+    uint32_t irqState = __get_PRIMASK();
+    uint32_t leftRaw, rightRaw, nowMs, gapMs;
+    static uint32_t previousCaptureMs;
+    static bool haveCapture;
+
+    /* Bounded pair capture; no HAL waits, RTOS calls or arithmetic in this mask. */
+    __disable_irq();
+    leftRaw = __HAL_TIM_GET_COUNTER(&htim2);
+    rightRaw = (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
+    nowMs = HAL_GetTick();
+    __set_PRIMASK(irqState);
+
+    gapMs = haveCapture ? nowMs - previousCaptureMs : 0U;
+    previousCaptureMs = nowMs;
+    haveCapture = true;
+    robot_encoder_sample(&leftEncoder, leftRaw, nowMs, true);
+    robot_encoder_sample(&rightEncoder, rightRaw, nowMs, true);
+
+    /* Commit both wheels and their ages as one bounded publication.
+     * Raw fields are register observations even when hardware is unverified;
+     * positions/deltas must always be interpreted with their validity flags.
+     */
+    irqState = __get_PRIMASK();
+    __disable_irq();
+    ++encoderSnapshotSequence;
+    __DMB();
+    encoderSnapshot.captured_tick_ms = nowMs;
+    encoderSnapshot.sample_gap_ms = gapMs;
+    encoderSnapshot.raw_left = leftRaw;
+    encoderSnapshot.raw_right = rightRaw;
+    encoderSnapshot.left = leftEncoder;
+    encoderSnapshot.right = rightEncoder;
+    encoderSnapshot.control = motorControl;
+    encoderSnapshot.left_age_ms = robot_encoder_age_ms(&leftEncoder, nowMs);
+    encoderSnapshot.right_age_ms = robot_encoder_age_ms(&rightEncoder, nowMs);
+    encoderSnapshot.left_stale = robot_encoder_is_stale(&leftEncoder, nowMs);
+    encoderSnapshot.right_stale = robot_encoder_is_stale(&rightEncoder, nowMs);
+    __DMB();
+    ++encoderSnapshotSequence;
+    __set_PRIMASK(irqState);
+}
+
+/* Pre-scheduler boot inhibit only; runtime writes go through robot_control. */
+static void Motor_Stop(void)
+{
+    HAL_GPIO_WritePin(GPIOD,
+                      GPIO_PIN_0 | GPIO_PIN_1,
+                      GPIO_PIN_RESET);
+
+    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+}
+
+static void LeftMotor_Stop(void)
+{
+    HAL_GPIO_WritePin(GPIOD, R_EN_L_MOTOR_Pin | L_EN_L_MOTOR_Pin,
+                      GPIO_PIN_RESET);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
+}
+
+
 
 /* USER CODE END 0 */
 
@@ -138,11 +272,54 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_I2C1_Init();
-  MX_I2S3_Init();
-  MX_SPI1_Init();
   MX_USART2_UART_Init();
+  MX_TIM3_Init();
+  MX_TIM4_Init();
+  MX_TIM1_Init();
+  MX_TIM2_Init();
+  MX_IWDG_Init();
+  MX_RNG_Init();
   /* USER CODE BEGIN 2 */
+
+  /* Make the boot ID now, once per start. An RNG failure only keeps the
+   * bench link closed; it does not stop the board. */
+  bootIdReady = robot_link_board_make_boot_id(bootId);
+
+  Motor_Stop();
+  LeftMotor_Stop();
+
+  if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  __HAL_TIM_SET_COUNTER(&htim2, 0);
+  __HAL_TIM_SET_COUNTER(&htim4, 0);
+
+  if (HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  if (HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL) != HAL_OK)
+  {
+    Error_Handler();
+  }
 
   /* USER CODE END 2 */
 
@@ -171,6 +348,10 @@ int main(void)
 
   /* USER CODE BEGIN RTOS_THREADS */
   motorTaskHandle = osThreadNew(StartMotorTask, NULL, &motorTask_attributes);
+  if (motorTaskHandle == NULL)
+  {
+    Error_Handler();
+  }
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -210,8 +391,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 8;
@@ -239,108 +421,296 @@ void SystemClock_Config(void)
 }
 
 /**
-  * @brief I2C1 Initialization Function
+  * @brief IWDG Initialization Function
   * @param None
   * @retval None
   */
-static void MX_I2C1_Init(void)
+static void MX_IWDG_Init(void)
 {
 
-  /* USER CODE BEGIN I2C1_Init 0 */
+  /* USER CODE BEGIN IWDG_Init 0 */
 
-  /* USER CODE END I2C1_Init 0 */
+  /* USER CODE END IWDG_Init 0 */
 
-  /* USER CODE BEGIN I2C1_Init 1 */
+  /* USER CODE BEGIN IWDG_Init 1 */
 
-  /* USER CODE END I2C1_Init 1 */
-  hi2c1.Instance = I2C1;
-  hi2c1.Init.ClockSpeed = 100000;
-  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
-  hi2c1.Init.OwnAddress1 = 0;
-  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-  hi2c1.Init.OwnAddress2 = 0;
-  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_32;
+  hiwdg.Init.Reload = 79;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
   {
     Error_Handler();
   }
-  /* USER CODE BEGIN I2C1_Init 2 */
+  /* USER CODE BEGIN IWDG_Init 2 */
 
-  /* USER CODE END I2C1_Init 2 */
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
 /**
-  * @brief I2S3 Initialization Function
+  * @brief RNG Initialization Function
   * @param None
   * @retval None
   */
-static void MX_I2S3_Init(void)
+static void MX_RNG_Init(void)
 {
 
-  /* USER CODE BEGIN I2S3_Init 0 */
+  /* USER CODE BEGIN RNG_Init 0 */
 
-  /* USER CODE END I2S3_Init 0 */
+  /* USER CODE END RNG_Init 0 */
 
-  /* USER CODE BEGIN I2S3_Init 1 */
+  /* USER CODE BEGIN RNG_Init 1 */
 
-  /* USER CODE END I2S3_Init 1 */
-  hi2s3.Instance = SPI3;
-  hi2s3.Init.Mode = I2S_MODE_MASTER_TX;
-  hi2s3.Init.Standard = I2S_STANDARD_PHILIPS;
-  hi2s3.Init.DataFormat = I2S_DATAFORMAT_16B;
-  hi2s3.Init.MCLKOutput = I2S_MCLKOUTPUT_ENABLE;
-  hi2s3.Init.AudioFreq = I2S_AUDIOFREQ_96K;
-  hi2s3.Init.CPOL = I2S_CPOL_LOW;
-  hi2s3.Init.ClockSource = I2S_CLOCK_PLL;
-  hi2s3.Init.FullDuplexMode = I2S_FULLDUPLEXMODE_DISABLE;
-  if (HAL_I2S_Init(&hi2s3) != HAL_OK)
+  /* USER CODE END RNG_Init 1 */
+  hrng.Instance = RNG;
+  if (HAL_RNG_Init(&hrng) != HAL_OK)
   {
     Error_Handler();
   }
-  /* USER CODE BEGIN I2S3_Init 2 */
+  /* USER CODE BEGIN RNG_Init 2 */
 
-  /* USER CODE END I2S3_Init 2 */
+  /* USER CODE END RNG_Init 2 */
 
 }
 
 /**
-  * @brief SPI1 Initialization Function
+  * @brief TIM1 Initialization Function
   * @param None
   * @retval None
   */
-static void MX_SPI1_Init(void)
+static void MX_TIM1_Init(void)
 {
 
-  /* USER CODE BEGIN SPI1_Init 0 */
+  /* USER CODE BEGIN TIM1_Init 0 */
 
-  /* USER CODE END SPI1_Init 0 */
+  /* USER CODE END TIM1_Init 0 */
 
-  /* USER CODE BEGIN SPI1_Init 1 */
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+  TIM_BreakDeadTimeConfigTypeDef sBreakDeadTimeConfig = {0};
 
-  /* USER CODE END SPI1_Init 1 */
-  /* SPI1 parameter configuration*/
-  hspi1.Instance = SPI1;
-  hspi1.Init.Mode = SPI_MODE_MASTER;
-  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
-  hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
-  hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
-  hspi1.Init.NSS = SPI_NSS_SOFT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
-  hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
-  hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
-  hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-  hspi1.Init.CRCPolynomial = 10;
-  if (HAL_SPI_Init(&hspi1) != HAL_OK)
+  /* USER CODE BEGIN TIM1_Init 1 */
+
+  /* USER CODE END TIM1_Init 1 */
+  htim1.Instance = TIM1;
+  htim1.Init.Prescaler = 167;
+  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim1.Init.Period = 99;
+  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim1.Init.RepetitionCounter = 0;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim1) != HAL_OK)
   {
     Error_Handler();
   }
-  /* USER CODE BEGIN SPI1_Init 2 */
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim1, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  sConfigOC.OCIdleState = TIM_OCIDLESTATE_RESET;
+  sConfigOC.OCNIdleState = TIM_OCNIDLESTATE_RESET;
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sBreakDeadTimeConfig.OffStateRunMode = TIM_OSSR_DISABLE;
+  sBreakDeadTimeConfig.OffStateIDLEMode = TIM_OSSI_DISABLE;
+  sBreakDeadTimeConfig.LockLevel = TIM_LOCKLEVEL_OFF;
+  sBreakDeadTimeConfig.DeadTime = 0;
+  sBreakDeadTimeConfig.BreakState = TIM_BREAK_DISABLE;
+  sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
+  sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_DISABLE;
+  if (HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM1_Init 2 */
 
-  /* USER CODE END SPI1_Init 2 */
+  /* USER CODE END TIM1_Init 2 */
+  HAL_TIM_MspPostInit(&htim1);
+
+}
+
+/**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_Encoder_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 0;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 4294967295;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 4;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 4;
+  if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
+
+}
+
+/**
+  * @brief TIM3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM3_Init(void)
+{
+
+  /* USER CODE BEGIN TIM3_Init 0 */
+
+  /* USER CODE END TIM3_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+
+  /* USER CODE BEGIN TIM3_Init 1 */
+
+  /* USER CODE END TIM3_Init 1 */
+  htim3.Instance = TIM3;
+  htim3.Init.Prescaler = 83;
+  htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim3.Init.Period = 99;
+  htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim3, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM3_Init 2 */
+
+  /* USER CODE END TIM3_Init 2 */
+  HAL_TIM_MspPostInit(&htim3);
+
+}
+
+/**
+  * @brief TIM4 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM4_Init(void)
+{
+
+  /* USER CODE BEGIN TIM4_Init 0 */
+
+  /* USER CODE END TIM4_Init 0 */
+
+  TIM_Encoder_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM4_Init 1 */
+
+  /* USER CODE END TIM4_Init 1 */
+  htim4.Instance = TIM4;
+  htim4.Init.Prescaler = 0;
+  htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim4.Init.Period = 65535;
+  htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 4;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 4;
+  if (HAL_TIM_Encoder_Init(&htim4, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim4, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM4_Init 2 */
+
+  /* USER CODE END TIM4_Init 2 */
 
 }
 
@@ -404,14 +774,8 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(OTG_FS_PowerSwitchOn_GPIO_Port, OTG_FS_PowerSwitchOn_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4|GPIO_PIN_5, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0|GPIO_PIN_1, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOD, LD4_Pin|LD3_Pin|LD5_Pin|LD6_Pin
-                          |Audio_RST_Pin, GPIO_PIN_RESET);
+                          |R_EN_R_MOTOR_Pin|L_EN_R_MOTOR_Pin|R_EN_L_MOTOR_Pin|L_EN_L_MOTOR_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : CS_I2C_SPI_Pin */
   GPIO_InitStruct.Pin = CS_I2C_SPI_Pin;
@@ -420,20 +784,12 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(CS_I2C_SPI_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : OTG_FS_PowerSwitchOn_Pin PC4 PC5 */
-  GPIO_InitStruct.Pin = OTG_FS_PowerSwitchOn_Pin|GPIO_PIN_4|GPIO_PIN_5;
+  /*Configure GPIO pin : OTG_FS_PowerSwitchOn_Pin */
+  GPIO_InitStruct.Pin = OTG_FS_PowerSwitchOn_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : PDM_OUT_Pin */
-  GPIO_InitStruct.Pin = PDM_OUT_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  GPIO_InitStruct.Alternate = GPIO_AF5_SPI2;
-  HAL_GPIO_Init(PDM_OUT_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(OTG_FS_PowerSwitchOn_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pin : B1_Pin */
   GPIO_InitStruct.Pin = B1_Pin;
@@ -441,31 +797,16 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PB0 PB1 */
-  GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
   /*Configure GPIO pin : BOOT1_Pin */
   GPIO_InitStruct.Pin = BOOT1_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(BOOT1_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : CLK_IN_Pin */
-  GPIO_InitStruct.Pin = CLK_IN_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  GPIO_InitStruct.Alternate = GPIO_AF5_SPI2;
-  HAL_GPIO_Init(CLK_IN_GPIO_Port, &GPIO_InitStruct);
-
   /*Configure GPIO pins : LD4_Pin LD3_Pin LD5_Pin LD6_Pin
-                           Audio_RST_Pin */
+                           R_EN_R_MOTOR_Pin L_EN_R_MOTOR_Pin R_EN_L_MOTOR_Pin L_EN_L_MOTOR_Pin */
   GPIO_InitStruct.Pin = LD4_Pin|LD3_Pin|LD5_Pin|LD6_Pin
-                          |Audio_RST_Pin;
+                          |R_EN_R_MOTOR_Pin|L_EN_R_MOTOR_Pin|R_EN_L_MOTOR_Pin|L_EN_L_MOTOR_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -490,30 +831,100 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
+void vApplicationAssertFailed(void) { robot_hw_fatal_disable(ROBOT_FAULT_ASSERT); }
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+    (void)xTask; (void)pcTaskName;
+    robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE);
+}
+void vApplicationMallocFailedHook(void) { robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE); }
+
 void StartMotorTask(void *argument)
 {
-  osDelay(1000);
+    (void)argument;
+    if (robot_hw_init() != ROBOT_HW_OK)
+    {
+        Error_Handler();
+    }
+    robot_control_init(&motorControl);
+    if (robot_control_set_ready(&motorControl) != ROBOT_CONTROL_ACCEPTED)
+    {
+        Error_Handler();
+    }
 
-  /* Motor A forward, Motor B forward */
-  motorState = MOTOR_STATE_FORWARD;
-  HAL_GPIO_WritePin(MOTOR_A_GPIO_Port, MOTOR_A_IN1_Pin, GPIO_PIN_SET);
-  HAL_GPIO_WritePin(MOTOR_A_GPIO_Port, MOTOR_A_IN2_Pin, GPIO_PIN_RESET);
-  HAL_GPIO_WritePin(MOTOR_B_GPIO_Port, MOTOR_B_IN3_Pin, GPIO_PIN_SET);
-  HAL_GPIO_WritePin(MOTOR_B_GPIO_Port, MOTOR_B_IN4_Pin, GPIO_PIN_RESET);
+    /* The configured RTOS tick is 1 kHz; do not silently reinterpret ms. */
+    if (osKernelGetTickFreq() != 1000U)
+    {
+        Error_Handler();
+    }
+    robot_encoder_init(&leftEncoder, 32U, 1,
+                       LEFT_ENCODER_HARDWARE_VERIFIED, LEFT_ENCODER_RATE_VERIFIED);
+    robot_encoder_init(&rightEncoder, 16U, -1,
+                       RIGHT_ENCODER_HARDWARE_VERIFIED, RIGHT_ENCODER_RATE_VERIFIED);
+    /* Open the bench link (T033). It needs the boot ID from the RNG and a
+     * running UART receive. If either is missing, the link stays closed:
+     * no session can be opened, so no MOVE is ever accepted. The lease
+     * check still runs every cycle. */
+#if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
+    /* G0 test image: the pair probe is the only one that changes the
+     * outputs, so the bench link stays closed here. */
+    robot_link_service_init(&linkService, NULL);
+#else
+    if (bootIdReady && robot_link_board_start())
+    {
+        robot_link_service_init(&linkService, bootId);
+    }
+    else
+    {
+        robot_link_service_init(&linkService, NULL);
+    }
+#endif
 
-  osDelay(2000);
+    Encoder_CaptureAndPublish(); /* Establish baseline before integrating. */
+    uint32_t wakeTick = osKernelGetTickCount();
 
-  /* Stop both motors */
-  motorState = MOTOR_STATE_STOPPED;
-  HAL_GPIO_WritePin(MOTOR_A_GPIO_Port, MOTOR_A_IN1_Pin, GPIO_PIN_RESET);
-  HAL_GPIO_WritePin(MOTOR_A_GPIO_Port, MOTOR_A_IN2_Pin, GPIO_PIN_RESET);
-  HAL_GPIO_WritePin(MOTOR_B_GPIO_Port, MOTOR_B_IN3_Pin, GPIO_PIN_RESET);
-  HAL_GPIO_WritePin(MOTOR_B_GPIO_Port, MOTOR_B_IN4_Pin, GPIO_PIN_RESET);
+    for (;;)
+    {
+        wakeTick += ENCODER_SAMPLE_PERIOD_MS;
+        osStatus_t delayStatus = osDelayUntil(wakeTick);
+        if (delayStatus == osErrorParameter)
+        {
+            /* Missed deadline: capture the real gap, no fabricated catch-up samples. */
+            wakeTick = osKernelGetTickCount();
+        }
+        else if (delayStatus != osOK)
+        {
+            Error_Handler();
+        }
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+        /* Load measurement test image only: the work of this cycle starts here. */
+        robot_load_measure_cycle_begin();
+#endif
+        Encoder_CaptureAndPublish();
+        /* Bench link: read frames, handle STOP/MOVE, check the 500 ms lease
+         * and the fatal latch (robot_control_tick runs inside), send replies.
+         * Nothing in it waits for the UART. */
+        robot_link_service_cycle(&linkService, &motorControl, &leftEncoder, &rightEncoder,
+                                 HAL_GetTick());
 
-  for (;;)
-  {
-    osDelay(osWaitForever);
-  }
+#if defined(ROBOT_G0_PAIR_PROBE) && ROBOT_G0_PAIR_PROBE == 1
+        /* Separate G0 image only. Same output owner, manual arm, no motor power. */
+        robot_g0_probe_poll(HAL_GetTick());
+#endif
+
+#if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
+        /* Fault-injection test image only. It feeds the watchdog like a healthy
+         * cycle unless the armed scenario stops feeding or hangs the task. */
+        robot_fault_inject_cycle_end();
+#else
+        robot_hw_wdg_refresh(); /* End of healthy cycle: feed IWDG after full iteration. */
+#endif
+
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+        /* Load measurement test image only: the work of this cycle is done. */
+        robot_load_measure_cycle_end(encoderSnapshot.sample_gap_ms, &linkService);
+#endif
+    }
 }
 
 /* USER CODE END 4 */
@@ -527,39 +938,41 @@ void StartMotorTask(void *argument)
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
-  /* init code for USB_HOST */
-  MX_USB_HOST_Init();
   /* USER CODE BEGIN 5 */
+  (void)argument;
   /* Infinite loop */
+  /* Only blink LD4 (green LED) to show that the RTOS (real-time operating
+   * system) is running. The old blocking "Motor: ..." text on USART2 is
+   * gone (T033): USART2 now carries only bench link frames, and the motor
+   * state is reported in ACK replies (later also in STATE telemetry, T038). */
   for(;;)
   {
-	  const char *message;
-
-	  switch (motorState)
-	  {
-	    case MOTOR_STATE_FORWARD:
-	      message = "Motor: forward\r\n";
-	      break;
-	    case MOTOR_STATE_STOPPED:
-	      message = "Motor: stopped\r\n";
-	      break;
-	    case MOTOR_STATE_WAITING:
-	    default:
-	      message = "Motor: waiting\r\n";
-	      break;
-	  }
-
-	  HAL_GPIO_TogglePin(GPIOD, LD4_Pin);
-	  HAL_UART_Transmit(
-	         &huart2,
-	         (uint8_t *)message,
-	         strlen(message),
-	         100
-	     );
-
-	  osDelay(500);
+    HAL_GPIO_TogglePin(GPIOD, LD4_Pin);
+    osDelay(500);
   }
   /* USER CODE END 5 */
+}
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM6 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM6)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
 }
 
 /**
@@ -569,11 +982,7 @@ void StartDefaultTask(void *argument)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+  robot_hw_fatal_disable(ROBOT_FAULT_RESOURCE);
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT

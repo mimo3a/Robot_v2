@@ -1,0 +1,20 @@
+{
+  "bundles": [
+    {
+      "name": "stlink-gdbserver",
+      "version": "7.14.0+st.2"
+    },
+    {
+      "name": "programmer",
+      "version": "2.24.0+st.1"
+    },
+    {
+      "name": "gnu-gdb-for-stm32",
+      "version": "13.3.1+st.10"
+    },
+    {
+      "name": "rtos-proxy",
+      "version": "0.19.0+st.1"
+    }
+  ]
+}

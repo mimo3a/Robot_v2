@@ -1,0 +1,15 @@
+# Local baseline validation output (generated, not firmware sources)
+.baseline-debug-t001-*/
+
+# Portable test build output and local tool caches
+Tests/build/
+build/
+__pycache__/
+*.py[cod]
+.venv/
+
+# Auxiliary compiler output not covered by the parent repository ignore file
+*.su
+*.cyclo
+*.tmp
+*.swp

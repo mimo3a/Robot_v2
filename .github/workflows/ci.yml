@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Firmware (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [Debug, G0, FaultInject, Measure]
+    defaults:
+      run:
+        working-directory: Robot_v2
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Arm GCC
+        uses: carlosperate/arm-none-eabi-gcc-action@49f4db4520f840e77ab1e99b24cfac2c540a21b1 # v1.14.1
+        with:
+          release: 13.3.Rel1
+
+      # CMake and Ninja are part of the GitHub runner image.
+      - name: Build, treating warnings as errors
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          cmake --preset "$PRESET" -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          cmake --build --preset "$PRESET"
+
+      - name: Check that the normal firmware has no test code
+        if: matrix.preset == 'Debug'
+        run: |
+          arm-none-eabi-nm build/Debug/Robot_v2.elf > symbols.txt
+          if grep -E 'g0Probe|robot_g0_probe_|faultInjectProbe|robot_fault_inject_|robot_fi_port_|loadMeasure|robot_load_measure_|robot_lm_port_' symbols.txt; then
+            echo "Test code found in the normal firmware"
+            exit 1
+          fi
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-${{ matrix.preset }}
+          path: |
+            Robot_v2/build/${{ matrix.preset }}/Robot_v2.elf
+            Robot_v2/build/${{ matrix.preset }}/Robot_v2.bin
+            Robot_v2/build/${{ matrix.preset }}/Robot_v2.hex
+          if-no-files-found: error
+
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and run C tests
+        run: |
+          cmake -S Robot_v2/Tests -B Robot_v2/Tests/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build Robot_v2/Tests/build
+          ctest --test-dir Robot_v2/Tests/build --output-on-failure
+
+      - name: Run bench tool tests
+        working-directory: Robot_v2/Tools
+        env:
+          ROBOT_LINK_SIM: ${{ github.workspace }}/Robot_v2/Tests/build/link_sim
+        run: python3 test_motor_bench.py
+
+  # The only check to mark as required in the branch rules.
+  ci:
+    name: ci
+    needs: [firmware, host-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [[ "$result" == "success" ]] || exit 1
+          done
