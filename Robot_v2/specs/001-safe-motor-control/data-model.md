@@ -74,8 +74,8 @@ robot-forward convention to direction outputs independently of encoder sign.
 - sampled_tick_ms: uint32; age derived at snapshot time with unsigned subtraction.
 - capture_valid, continuity_valid: booleans; reason INITIALIZING, OK, GAP, RATE_BOUND,
   CAPTURE_FAILURE, POSITION_OVERFLOW, UNVERIFIED_HARDWARE.
-- scale_counts_per_output_rev: optional measured metadata, right approximately 1320;
-  left unspecified until separately measured. Raw counts do not depend on scale.
+- scale_counts_per_output_rev: optional measured metadata, left approximately 1322,
+  right approximately 1320, each measured on its own by hand (T010, T040). Raw counts do not depend on scale.
 
 10 ms nominal period, gap <=20 ms and externally verified rate <=100000 decoded counts/s.
 At startup last count is initialized before integrating. At exact half-range delta reject as

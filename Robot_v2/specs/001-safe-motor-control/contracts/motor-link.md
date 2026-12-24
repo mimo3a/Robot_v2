@@ -80,8 +80,9 @@ Raw uint32/uint16 respectively; delta and position signed int64 decimal; boolean
 State/mode enums follow data-model.md. session=0 means none; last_seq=0 means none;
 command_age_ms=4294967295 means no accepted nonzero movement command since current startup/session.
 Age saturates for display; freshness is local timer based. Encoder capture validity and
-continuity do not prove cable health or physical standstill. Metadata may report the right
-~1320 counts/revolution as approximate; left scale must not inherit it automatically.
+continuity do not prove cable health or physical standstill. Metadata may report left
+~1322 and right ~1320 counts/revolution as approximate. Each value was measured on its own
+(T010, T040); one wheel must not inherit the value of the other.
 
 ## Required contract checks
 

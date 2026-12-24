@@ -71,9 +71,9 @@ NO_VALUE = 4294967295         # age fields: "no value" (no sample, no MOVE yet)
 SNAPSHOT_ID_RANGE = 4294967296  # snapshot IDs are uint32 and wrap to 0
 
 # Encoder scale: counts per turn of the gearbox output shaft.
-# Right: measured by hand (T010), about 1320. It is approximate.
-# Left: not measured on its own yet. The right value must NOT be used for it.
-RIGHT_COUNTS_PER_REV = 1320
+# Each wheel was measured on its own by hand (T010, repeated in T040).
+# Both values are approximate. Do not use the value of one wheel for the other.
+COUNTS_PER_REV = {"L": 1322, "R": 1320}
 
 
 class BenchError(Exception):
@@ -670,11 +670,9 @@ class RawChange:
         if self.valid_sets < 2:
             return f"{name}: unknown (fewer than 2 sets with a valid capture)"
         text = f"{name}: {self.total:+d} counts"
-        if self.side == "R":
-            turns = self.total / RIGHT_COUNTS_PER_REV
-            text += f" (~{turns:+.2f} rev at ~1320 counts/rev)"
-        else:
-            text += " (left scale not set)"
+        scale = COUNTS_PER_REV[self.side]
+        turns = self.total / scale
+        text += f" (~{turns:+.2f} rev at ~{scale} counts/rev)"
         if self.interrupted:
             text += "  INTERRUPTED: some sets had no valid capture, the sum may be wrong"
         return text
@@ -706,11 +704,9 @@ def wheel_quality(encoder):
 
 
 def revolutions_text(encoder):
-    """Position in output shaft turns. Only the right scale is known."""
-    if encoder["side"] == "R":
-        turns = encoder["position"] / RIGHT_COUNTS_PER_REV
-        return f"~{turns:.2f} rev"
-    return "rev unknown"
+    """Position in output shaft turns. Each wheel uses its own measured scale."""
+    turns = encoder["position"] / COUNTS_PER_REV[encoder["side"]]
+    return f"~{turns:.2f} rev"
 
 
 def describe_wheel(encoder):
@@ -763,8 +759,8 @@ def describe_set(telemetry_set):
 
 
 TELEMETRY_LEGEND = [
-    "Encoder scale: right ~1320 counts per output turn (measured by hand, approximate);",
-    "  left UNKNOWN (not measured on its own yet; the right value is not used for it).",
+    "Encoder scale: left ~1322, right ~1320 counts per output turn",
+    "  (each wheel measured on its own by hand, approximate).",
     "Encoder quality: only OK values show movement. NO_SAMPLE, CAPTURE_INVALID,",
     "  STALE (older than 100 ms) and CONTINUITY_INVALID show 'movement unknown', not 0.",
     "STATE and modes are the requested electrical output. BRAKE does not prove",

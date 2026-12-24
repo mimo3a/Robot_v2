@@ -458,11 +458,12 @@ class EncoderDisplay(unittest.TestCase):
         self.assertIn("position -2640 counts", text)
         self.assertIn("~-2.00 rev", text)
 
-    def test_good_left_wheel_has_no_scale(self):
-        text = motor_bench.describe_wheel(parsed_encoder(side="L", delta=5, position=1320))
-        self.assertIn("position 1320 counts", text)
-        self.assertIn("rev unknown", text)
-        self.assertNotIn("1.00 rev", text)
+    def test_good_left_wheel_uses_its_own_scale(self):
+        # 132200 counts are 100.00 turns with the left scale (1322).
+        # With the right scale (1320) the text would be 100.15.
+        text = motor_bench.describe_wheel(parsed_encoder(side="L", delta=5, position=132200))
+        self.assertIn("position 132200 counts", text)
+        self.assertIn("~100.00 rev", text)
 
     def test_invalid_capture_is_not_zero_movement(self):
         text = motor_bench.describe_wheel(parsed_encoder(
@@ -549,8 +550,8 @@ class RawChangeForHandTurns(unittest.TestCase):
         left, right = monitor_after(sets).raw_changes
         self.assertEqual(left.total, 1322)
         self.assertEqual(right.total, -1320)
-        self.assertIn("+1322 counts (left scale not set)", left.text())
-        self.assertIn("-1320 counts (~-1.00 rev", right.text())
+        self.assertIn("+1322 counts (~+1.00 rev at ~1322 counts/rev)", left.text())
+        self.assertIn("-1320 counts (~-1.00 rev at ~1320 counts/rev)", right.text())
 
     def test_left_32_bit_wrap(self):
         sets = [raw_set(0, 4294967290, 0), raw_set(1, 10, 0)]

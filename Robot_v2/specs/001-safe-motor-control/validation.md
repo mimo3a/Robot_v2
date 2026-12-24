@@ -49,7 +49,7 @@ are attributed separately. Current task checkbox state is authoritative.
 | T037 | COMPLETE (2026-12-17): Core/Src/robot_telemetry.c (snapshot + three lines), shared line builder robot_line.c, RobotControl.move_seen | Host 187/187 PASS (17 telemetry); ARM normal/g0/fi PASS. Not yet called in firmware (T038). See section T037 |
 | T038 | COMPLETE (2026-12-17; board: status 10 sets/s, link-check 7/7 with telemetry): STATE/ENC L/ENC R every 100 ms from robot_link_service_cycle; ACK first, whole sets only, OFFER/OPENED budget 1000 B/s with telemetry room kept | Host 196/196 PASS; ARM normal/g0/fi PASS. Full board check T040. See section T038 |
 | T039 | COMPLETE (2026-12-17, host only): passive `status` in Tools/motor_bench.py joins STATE/ENC L/ENC R by boot ID + snapshot ID, 200 ms unavailable rule, encoder quality, right scale ~1320, left unknown | Python 42/42 (20 new), host 196/196 PASS. Not yet run on the board (T040). See section T039 |
-| T040 | OPEN (2026-12-17): host part done (196/196 PASS, Python 47/47); bench tool sums raw counter change per wheel. Board hand-rotation run not done (board not connected) | Left raw is always 0 while LEFT_ENCODER_HARDWARE_VERIFIED=false (main.c); both wheels show raw only while RATE_VERIFIED=false. See section T040 |
+| T040 | COMPLETE (2026-12-24): telemetry check on the board without motor power, wheels turned by hand, 5 of 5 runs PASS; host 196/196, Python 47/47 | Left +1320/-1313, right -1304/+1309 counts, the other wheel 0 each time; both together +1325/-1314. Delta/position stay invalid until T046. Left scale ~1322 set in motor_bench.py. See section T040 |
 | T041–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
@@ -1212,10 +1212,14 @@ one block moved to another place. CMakeLists.txt, CMakePresets.json and USER COD
 same. All four presets were built again without warnings. The normal, g0 and fi images have
 the same SHA256 as above.
 
-Not checked yet: the workflow on GitHub. All board measurements above this date were made with
+GitHub CI, first run (2026-12-24, pull request 1, commit 0c319d7, run 51571755556): all green.
+Debug, G0 and FaultInject built without warnings, no test code in the normal image, C tests
+196/196, Python tests 47/47. The pull request was merged into 001-safe-motor-control.
+
+Not checked yet: that a broken commit really turns CI red on GitHub. All board measurements above this date were made with
 CubeIDE builds. Do not count them as measurements of the CMake build.
 
-## T040: telemetry check (in progress) 2026-12-17
+## T040: telemetry check 2026-12-17, board run 2026-12-24
 
 Host part: suite 196/196 PASS (telemetry 17, link_service 21, bench tool 1 = Python 47/47).
 Findings from the firmware code (Core/Src/robot_encoder.c, Core/Src/main.c):
@@ -1235,7 +1239,6 @@ signed steps between sets with a valid capture (left 32-bit, right 16-bit wrap h
 between. Right also shows ~rev at ~1320; left "scale not set". 5 new Python tests; rule-break
 check 6 changes, all caught (no wrap, wrong right width, no interrupt mark, no unknown, left
 uses right scale, capture flag ignored).
-Board run: not done yet; no serial port was connected on 2026-12-17.
 Left encoder flag (owner decision 2026-12-17, based on T010): Core/Src/main.c USER CODE PD
 LEFT_ENCODER_HARDWARE_VERIFIED false -> true, comment rewritten. Both RATE_VERIFIED stay false
 (T046). Effect: ENC L stores raw values and shows capture 1, continuity 0, RATE_BOUND (as the
@@ -1243,6 +1246,29 @@ right wheel). Motor control does not read these flags. ARM builds (build_g0_pair
 --profile all): normal 27f5c2ad544e..., g0 d4ebead98880..., fi 2b4057d4995061... all PASS.
 Host tests do not compile main.c (unchanged 196/196). The board must be rebuilt and flashed
 with the normal image (CubeIDE 'Robot_v2 Debug') before the hand-rotation run.
+
+Board run 2026-12-24 (owner, motor power disconnected, CMake Debug image). Command:
+motor_bench.py --port COM3 status --listen-ms 30000 --print-every 20, one turn by hand each time.
+
+| Run | Left raw change | Right raw change | Expected |
+|-----|-----------------|------------------|----------|
+| Left forward | +1320 | 0 | about +1322 / 0 |
+| Left back | -1313 | 0 | about -1322 / 0 |
+| Right forward | 0 | -1304 | 0 / about -1320 |
+| Right back | 0 | +1309 | 0 / about +1320 |
+| Both forward | +1325 | -1314 | about +1322 / -1320 |
+
+Signs are correct and the wheels do not affect each other. The largest difference is 16 counts
+(about 4 degrees of the wheel), which is normal for turning by hand.
+Delays: the reported longest time between complete sets was 112-126 ms (limit 200 ms), no missing
+snapshot IDs, no restarts, no unavailable status. One broken line at the start of a run is
+normal: the tool starts to listen in the middle of a line.
+Status unavailable: seen for real once. The board sent nothing for 3 s and the tool reported
+STATUS UNAVAILABLE and no movement values. The cause was not proven. Probably the program was not
+running after a debug session. After the board started again, 30 s of listening with five port
+openings showed one boot ID and no gap above 0.13 s.
+Delta and position stay CONTINUITY_INVALID (RATE_BOUND) until the rate proof in T046.
+Because telemetry confirmed the left wheel, motor_bench.py now uses its own left scale ~1322.
 
 ## T039: passive status in the bench tool 2026-12-17
 
