@@ -21,7 +21,7 @@ Words used here:
 | L_EN | PD1 | PD3 |
 | M+ / M- | Terminals of the right JGB37-520 | Terminals of the left JGB37-520 |
 | B+ / B- | Separate motor supply; measure the real voltage | The same |
-| VCC | Logic supply, as marked on this module | The same |
+| VCC | **3V** pin of the Discovery board, not 5V (see "Power and reset") | The same |
 | GND | Common signal ground of the STM32, the module and the supply | The same |
 
 The pins match the code and the CubeMX file. The owner reported that both motors turned in an early test.
@@ -65,15 +65,18 @@ Details: [validation.md](specs/001-safe-motor-control/validation.md).
 
 ## Power and reset
 
-The real motor voltage is **NOT confirmed**. 12 V was only discussed, not measured. Measure the supply before
-the first run with motor power and compare it with the motor, the IBT-2 and the load.
+The motors are 12 V, 200 rpm (from the order, 2026-12-24). The real supply voltage is **NOT measured yet**.
+Measure it before the first run with motor power. It must not be higher than 12 V.
 
 - The motors use a separate motor supply, not the logic supply of the STM32.
-- Check the logic supply of your IBT-2 module, and that its input accepts the 3.3 V signals of the STM32.
-  If it does not, use a level shifter.
+- VCC of both driver modules is on the **3V** pin (owner, 2026-12-24). The logic chip SN74HC244 on the module
+  needs about 3.5 V for a sure High when it gets 5 V, but the STM32 gives only about 3 V. With 3 V supply it
+  needs only about 2.1 V. The check with motor supply is still open (T044, part 5).
+- The encoder supply is on the **3V** pin too, so the encoder signals are safe for the STM32.
 - Check the common ground and the signal levels of the encoders and drivers.
-- All four EN pins need external pull-downs. They keep EN Low during reset, when the STM32 does not
-  drive the pins yet. Their presence and effect are not measured yet (T044).
+- All four EN pins need pull-downs. They keep EN Low during reset, when the STM32 does not
+  drive the pins yet. The modules have them: 30 kOhm from each EN input to GND, measured without
+  power on 2026-12-24 (about 26 kOhm on 2026-12-13). The EN voltage during reset is not measured yet (T044).
 - There must be a separate way to cut the motor power.
 - The firmware does not use R_IS / L_IS. So it does not measure the motor current and cannot protect
   the motor from too much current.
@@ -112,6 +115,9 @@ the first run with motor power and compare it with the motor, the IBT-2 and the 
 - First motor runs: only by the limited rules **G1**, approved by the owner on 2026-12-24, and only after T044.
   The rules are in the [hardware contract](specs/001-safe-motor-control/contracts/hardware.md).
 - Full acceptance (**G2**) also needs both encoders and a proven limit for the encoder speed.
+
+Step-by-step list for the checks before motor power:
+[T044 electrical check](specs/001-safe-motor-control/measurements/t044-electrical-check.md).
 
 More: [hardware contract](specs/001-safe-motor-control/contracts/hardware.md),
 [specification](specs/001-safe-motor-control/spec.md),

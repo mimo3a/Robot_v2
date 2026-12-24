@@ -43,7 +43,7 @@ EN means driver enable pin. PWM means pulse-width modulation (it sets the motor 
 | Left encoder | A/C1 PA15 TIM2_CH1; B/C2 PB3 TIM2_CH2 | Checked by turning the wheel by hand (T010, T040); about 1322 counts per turn of the output shaft |
 | Motor PWM | TIM1 and TIM3, 10 kHz each | Calculated from the settings |
 | HAL time base | TIM6 | Do not change |
-| Motor power | Separate supply | The real voltage is not measured yet; 12 V was only discussed |
+| Motor power | Separate supply, 12 V motors | The motor type is from the order; the real supply voltage is not measured yet |
 
 - Every EN pin has its own STM32 pin. Do not use the old EN jumpers and do not tie EN to power.
 - Before any run with motor power, check these points with the [wiring guide](Robot_v2/BTS7960_WIRING.md):
