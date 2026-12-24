@@ -1,7 +1,7 @@
 ﻿# Quickstart Validation: Sichere Motorsteuerung für Robot V2
 
 This guide includes future feature validation. T007/T008 implement the portable encoder module, checked dual encoder start,10ms nominal sampling and a paired debugger snapshot. T009 passed14/14 host tests and a full Debug rebuild of current generated sources without warning/error diagnostics; no fresh CubeMX generation was performed (regeneration-survival remains T042). T010 is complete by user-confirmed manual checks without motor power: approximately +1322 left/-1320 right raw counts per forward revolution, reverse directions and simultaneous independent counting. Maximum-rate bounds and powered acceptance remain unverified. Robot_v2/Tools/motor_bench.py and production motor/protocol implementations remain planned. See validation.md and Robot_v2/Tests/README.md for current evidence.
-Use the feature branch 001-safe-motor-control. Motor power stays disconnected until the applicable approved electrical gate; section 3 is the existing full G2, not approval for a new limited G1.
+Use the feature branch 001-safe-motor-control. Motor power stays disconnected until the applicable approved electrical gate; section 3 is the full G2. The limited G1 for the first motor runs is in contracts/hardware.md, section G1.
 
 T015 implements STOP/readiness and connects disabled-only initialization from main. Production stays INIT_DISABLED until protection/link readiness is complete; no automatic STOP/MOVE is sent. Host suite:38 PASS (9 control +15 hardware +13 encoder +smoke),8 later MOVE/link/priority cases explicitly RED,46 total. Four changed target sources compile and scratch main-call linkage passes; fresh headless CubeIDE rebuild was not established. Model traces do not establish physical braking, current/thermal behavior or1ms skew; target and powered checks remain open.
 
@@ -159,8 +159,8 @@ normal build; retain existing motor maps/PWM and TIM6. Debugger capture does not
 protocol or successful nonce generation. Hardware-test checkboxes remain open without evidence.
 
 Sections 1–2 are G0. Section 3 remains mandatory G2 for full powered system acceptance, including
-both verified encoders/rate bounds. A proposed limited open-loop G1 is not approved by this
-revision; agree its current/duty/duration/mode and independent shutdown procedure before use.
+both verified encoders/rate bounds. The limited open-loop G1 was
+approved on 2026-12-24 for the first motor runs only (contracts/hardware.md, section G1).
 It cannot close SC-001..SC-008 or permit modes that depend on an invalid encoder.
 
 D-WDG is approved: <=200 ms from last completed healthy control cycle (including DISABLED) to actual Low of all PD0-PD3, inclusive of IWDG/reset/output latency; external pull-downs hold reset Low. Test task freeze, IRQ-off and missing refresh. IWDG32/79 stays a candidate until LSI/startup/minimum refresh and maximum disable are validated.
@@ -201,5 +201,5 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 
 Приёмка: control-task freeze, IRQ-off, missing refresh, штатный DISABLED, reset/boot,
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
-Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
+Без трасс физические задачи остаются открытыми. D-RATE20 Hz по-прежнему не утверждён; G1 утверждён 2026-12-24 (contracts/hardware.md, раздел G1);
 10 Hz MOVE/telemetry, open ticket 100 ms, lease 500 ms и полный G2 сохраняются.

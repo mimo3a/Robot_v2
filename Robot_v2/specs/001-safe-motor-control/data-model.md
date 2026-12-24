@@ -106,7 +106,7 @@ shortcut exposes unrestricted propulsion while software protections are incomple
 Atomic paired acceptance is a software property. Physical TIM1/TIM3 commit skew is measured
 and its approved bound is <=1 ms on physical output signals, not mechanical response. D-WDG is approved: all EN PD0-PD3 Low <=200 ms from the last healthy completed control cycle, including DISABLED. IWDG/reset and actual EN delay are included; candidate32/79 is not finalized. Watchdog reset transitions to INIT_DISABLED,
 including from BRAKE. Current open ticket 100 ms, command lease 500 ms and10 Hz cadences are unchanged.
-G1 is only a proposed limited electrical trial; G2 still requires verified left/right capture
+G1 is a limited electrical trial, approved 2026-12-24 for the first motor runs only; G2 still requires verified left/right capture
 for system acceptance. See plan.md/review.md for the decision register.
 
 
@@ -135,5 +135,5 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 
 Приёмка: control-task freeze, IRQ-off, missing refresh, штатный DISABLED, reset/boot,
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
-Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
+Без трасс физические задачи остаются открытыми. D-RATE20 Hz по-прежнему не утверждён; G1 утверждён 2026-12-24 (contracts/hardware.md, раздел G1);
 10 Hz MOVE/telemetry, open ticket 100 ms, lease 500 ms и полный G2 сохраняются.

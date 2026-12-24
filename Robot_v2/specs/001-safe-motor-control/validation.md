@@ -50,7 +50,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T038 | COMPLETE (2026-12-17; board: status 10 sets/s, link-check 7/7 with telemetry): STATE/ENC L/ENC R every 100 ms from robot_link_service_cycle; ACK first, whole sets only, OFFER/OPENED budget 1000 B/s with telemetry room kept | Host 196/196 PASS; ARM normal/g0/fi PASS. Full board check T040. See section T038 |
 | T039 | COMPLETE (2026-12-17, host only): passive `status` in Tools/motor_bench.py joins STATE/ENC L/ENC R by boot ID + snapshot ID, 200 ms unavailable rule, encoder quality, right scale ~1320, left unknown | Python 42/42 (20 new), host 196/196 PASS. Not yet run on the board (T040). See section T039 |
 | T040 | COMPLETE (2026-12-24): telemetry check on the board without motor power, wheels turned by hand, 5 of 5 runs PASS; host 196/196, Python 47/47 | Left +1320/-1313, right -1304/+1309 counts, the other wheel 0 each time; both together +1325/-1314. Delta/position stay invalid until T046. Left scale ~1322 set in motor_bench.py. See section T040 |
-| T041–T049 | OPEN | No completion inferred |
+| T041 | COMPLETE (owner decision 2026-12-24): limited G1 for the first motor runs approved | Rules in contracts/hardware.md, section G1: laboratory supply with current limit from 1 A, wheels in the air, one wheel, 10-20 % duty, at most 2 s, switch within reach. Document only: no motor was powered. Older dated notes (research, review, decision-proposal) still call G1 a proposal |
+| T042–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 

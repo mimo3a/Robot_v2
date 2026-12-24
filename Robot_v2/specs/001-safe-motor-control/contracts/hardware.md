@@ -148,9 +148,42 @@ the test image has not been flashed/physically assessed. See Tests/target/G0_PAI
 G0: motor supply physically removed; UART/RNG not required for manual encoder, EN, PWM and
 fatal-disable observation. Physical checks require actual equipment and results.
 G2: existing full powered acceptance prerequisites above remain mandatory, including both
-encoders. Proposed G1 limited open-loop electrical trials are not yet authorized or substituted
-for G2; agree a bounded current/duty/time test procedure before making that separate gate active.
+encoders. G1 below is approved for the first motor runs only and never replaces G2.
 Encoder-dependent modes must never rely on unverified/invalid feedback.
+
+### G1: first motor runs (D-GATE, approved by the owner 2026-12-24)
+
+G1 is used only for the first runs in T045. It allows no run by itself: the checks before
+power (T044) must be done and recorded first.
+
+| Item | Rule |
+|------|------|
+| Supply | Laboratory supply with current limit. Voltage: the measured motor rating, never higher (12 V was discussed, T044 must confirm it) |
+| Current limit | Start at 1 A |
+| Robot | Fixed in place, wheels in the air and free to turn |
+| Wheels | One wheel at a time. The other driver has no motor supply (B+ disconnected) and gets 0 % |
+| Duty | Start at 10 %, never above 20 % |
+| Time | At most 2 s of driving per run |
+| Power switch | A switch for the motor supply is within reach. One hand stays at it during each run |
+| Firmware | Normal image, preset Debug. Not Release, G0 or FaultInject |
+| Debugger | No debug session: a halted program can leave PWM on, and the debugger also stops the watchdog |
+| Encoders | Only observed. No mode may depend on them |
+
+The values 1 A, 10-20 % and 2 s are careful starting values, not measured limits. If the motor
+does not start, raise only one value at a time, in small steps, and write down the result
+before the next step. More than 20 % or more than 2 s needs a new owner decision here.
+Neither the firmware nor motor_bench.py enforces the G1 limits: motor_bench.py accepts up to
+100 % and 10 s. The person at the bench must check each command before it is sent.
+
+Switch the motor supply off at once when: the wheel turns before a command, turns the wrong way
+or does not stop; the supply reaches its current limit; something smells, smokes or gets too
+hot to touch; the board resets or the link is lost. Find the cause before the next run.
+
+Order for each wheel: outputs off (DISABLED) with supply on, wheel must stand still; forward
+10 %; STOP (BRAKE); reverse 10 %; STOP. Only then other duty values up to 20 %.
+
+G1 closes no acceptance criterion (SC) and is not proof of heat limits, full load or both
+wheels together. That stays in G2.
 
 D-WDG is approved as a <=200 ms total target to all four EN PD0-PD3 Low from the last completed healthy control cycle, including normal DISABLED; IWDG32/79 remains a candidate pending LSI/startup/shutdown checks. No emergency inhibit waits for pair/timer synchronization.
 Repeat electrical deadline/load tests after powered approval under actual running-motor noise;
@@ -182,5 +215,5 @@ DRIVE/BRAKE; ранние G0 диагностики не требуют прот
 
 Приёмка: control-task freeze, IRQ-off, missing refresh, штатный DISABLED, reset/boot,
 output skew и fault-during-staging; host/G0, затем повтор в разрешённом powered/load режиме.
-Без трасс физические задачи остаются открытыми. D-RATE20 Hz и G1 по-прежнему не утверждены;
+Без трасс физические задачи остаются открытыми. D-RATE20 Hz по-прежнему не утверждён; G1 утверждён 2026-12-24 (contracts/hardware.md, раздел G1);
 10 Hz MOVE/telemetry, ticket100 ms, lease500 ms и полный G2 сохраняются.

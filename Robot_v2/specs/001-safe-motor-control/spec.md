@@ -269,10 +269,11 @@ not claim simultaneous physical edges from independent TIM1/TIM3. The maintainer
 
 The approved STOP/BRAKE/fault policy is unchanged under constitution v2.0.0. The one-time open ticket
 lives 100 ms (movement tickets were removed 2026-12-16, see contracts/motor-link.md), MOVE lease 500 ms, current command/telemetry cadence 10 Hz, operational feedback <=200 ms.
-D-WDG (<=200 ms total to all EN PD0-PD3 Low) and D-SKEW (<=1 ms physical output skew) are approved target requirements, awaiting implementation and measurement. Only proposed 20 Hz MOVE and limited open-loop G1 remain unapproved D-RATE/D-GATE alternatives.
+D-WDG (<=200 ms total to all EN PD0-PD3 Low) and D-SKEW (<=1 ms physical output skew) are approved target requirements, awaiting implementation and measurement. The proposed 20 Hz MOVE remains an unapproved D-RATE alternative. D-GATE: the owner approved the limited open-loop G1 on 2026-12-24.
 No claim is made that command expiry works when its control task does not execute. Implement and verify the approved independent recovery requirement FR-015; preserve the <=100 ms requirement after detected fatal fault separately.
 
 Both encoders and verified sampling bounds remain required for full powered system acceptance
-G2. G0 manual encoder/output checks need neither a completed UART protocol nor RNG. A proposed
-limited G1 would be distinct from acceptance and could not close any full-system criterion;
-it is unavailable until separately agreed, with spec/contracts/tasks updated together.
+G2. G0 manual encoder/output checks need neither a completed UART protocol nor RNG. The
+limited G1 (rules in contracts/hardware.md, section G1) is only for the first motor runs in T045:
+one wheel in the air, laboratory supply with current limit, at most 20 % duty and 2 s per run.
+It needs the checks of T044 first, is distinct from acceptance and closes no full-system criterion.
