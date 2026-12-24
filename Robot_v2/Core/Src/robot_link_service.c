@@ -2,6 +2,9 @@
 
 #include "robot_line.h"
 #include "robot_link_stm32.h"
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+#include "robot_load_measure.h"
+#endif
 
 #include <string.h>
 
@@ -89,8 +92,15 @@ static void read_received_frames(RobotLinkService *service)
             break;
         }
         bytes_read = bytes_read + 1u;
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+        /* Load measurement test image only: count bytes and keep broken lines. */
+        robot_load_measure_byte(byte);
+#endif
 
         if (robot_link_parse_byte(&service->parser, byte, byte_ms, &frame)) {
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+            robot_load_measure_good_line();
+#endif
             /* A full inbox refuses a normal frame. A refused MOVE never
              * extends the lease, so this is safe; it is only counted. */
             if (!robot_session_push(&service->inbox, &frame)) {

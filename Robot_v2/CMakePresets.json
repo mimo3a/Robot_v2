@@ -27,12 +27,18 @@
             "name": "FaultInject",
             "inherits": "default",
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ROBOT_PROFILE": "fi" }
+        },
+        {
+            "name": "Measure",
+            "inherits": "default",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ROBOT_PROFILE": "lm" }
         }
     ],
     "buildPresets": [
         { "name": "Debug", "configurePreset": "Debug" },
         { "name": "Release", "configurePreset": "Release" },
         { "name": "G0", "configurePreset": "G0" },
-        { "name": "FaultInject", "configurePreset": "FaultInject" }
+        { "name": "FaultInject", "configurePreset": "FaultInject" },
+        { "name": "Measure", "configurePreset": "Measure" }
     ]
 }

@@ -35,6 +35,9 @@
 #if defined(ROBOT_FAULT_INJECT) && ROBOT_FAULT_INJECT == 1
 #include "robot_fault_injection.h"
 #endif
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+#include "robot_load_measure.h"
+#endif
 
 /* USER CODE END Includes */
 
@@ -893,6 +896,10 @@ void StartMotorTask(void *argument)
         {
             Error_Handler();
         }
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+        /* Load measurement test image only: the work of this cycle starts here. */
+        robot_load_measure_cycle_begin();
+#endif
         Encoder_CaptureAndPublish();
         /* Bench link: read frames, handle STOP/MOVE, check the 500 ms lease
          * and the fatal latch (robot_control_tick runs inside), send replies.
@@ -911,6 +918,11 @@ void StartMotorTask(void *argument)
         robot_fault_inject_cycle_end();
 #else
         robot_hw_wdg_refresh(); /* End of healthy cycle: feed IWDG after full iteration. */
+#endif
+
+#if defined(ROBOT_LOAD_MEASURE) && ROBOT_LOAD_MEASURE == 1
+        /* Load measurement test image only: the work of this cycle is done. */
+        robot_load_measure_cycle_end(encoderSnapshot.sample_gap_ms, &linkService);
 #endif
     }
 }

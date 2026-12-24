@@ -51,7 +51,9 @@ are attributed separately. Current task checkbox state is authoritative.
 | T039 | COMPLETE (2026-12-17, host only): passive `status` in Tools/motor_bench.py joins STATE/ENC L/ENC R by boot ID + snapshot ID, 200 ms unavailable rule, encoder quality, right scale ~1320, left unknown | Python 42/42 (20 new), host 196/196 PASS. Not yet run on the board (T040). See section T039 |
 | T040 | COMPLETE (2026-12-24): telemetry check on the board without motor power, wheels turned by hand, 5 of 5 runs PASS; host 196/196, Python 47/47 | Left +1320/-1313, right -1304/+1309 counts, the other wheel 0 each time; both together +1325/-1314. Delta/position stay invalid until T046. Left scale ~1322 set in motor_bench.py. See section T040 |
 | T041 | COMPLETE (owner decision 2026-12-24): limited G1 for the first motor runs approved | Rules in contracts/hardware.md, section G1: laboratory supply with current limit from 1 A, wheels in the air, one wheel, 10-20 % duty, at most 2 s, switch within reach. Document only: no motor was powered. Older dated notes (research, review, decision-proposal) still call G1 a proposal |
-| T042–T049 | OPEN | No completion inferred |
+| T042 | COMPLETE (2026-12-24): full build from zero and regeneration check | Host 196/196, Python 52/52; normal/G0/fi PASS without warnings; all modules linked, 144 USER CODE blocks and all ST files unchanged. No board run in this task. See section T042 |
+| T043 | OPEN: all board measurements PASS; a firmware error (new frames refused as too old) was found, fixed and checked on the board. Only the owner decision about the fixed data budget is missing (7200 B, plan 4 KiB) | See section T043 |
+| T044–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
@@ -1176,6 +1178,106 @@ intentional RED message. No firmware file changed, images not rebuilt.
 Limit: the tests are compiled but have never run against a real implementation, so a
 mistake in a test can only show up in T030. They are reviewed there before any test is
 changed, and a test change must be explained in this file.
+
+## T043: load measurement, host part 2026-12-24
+
+New test image Measure (ROBOT_LOAD_MEASURE=1): the normal firmware plus counters in the variable
+loadMeasure. New bench command load-check: 30 s of MOVE 10 -10 / -10 10 and STOP every 100 ms with
+15 HELLO frames between them. Guide: Tests/target/LOAD_MEASURE.md.
+
+- Host 206/206 PASS (10 new load_measure tests), Python 60/60 PASS (8 new).
+- normal, g0, fi and lm build without warnings. The normal .bin is byte for byte the same as
+  before T043. The normal ELF hash changed (5fc6b6fa9880...), because main.c has more lines.
+  lm image SHA256: eec0cfe950af... (first board runs), 79b36770d045... (with line counters).
+- load-check on the simulator for 30 s: 3 of 4. The OFFER limit check fails there, because
+  simulator time runs faster than real time. This is not a result for the board.
+- **Fixed data: 7200 bytes, over the plan.md budget of 4 KiB (4096). FAIL.** Counted with nm in the
+  normal image, without stacks, HAL handles, the RTOS and libraries. Largest parts: linkService
+  3112, rx_queue 2572 (2048 of it are the arrival times of 512 bytes), tx_queue 1036. All static
+  RAM of the image is about 28 KB of the 128 KB main RAM, and it already includes the 15360-byte
+  RTOS heap. The owner must decide: change the budget or make the buffers smaller.
+- Watchdog (T024) and TIM1/TIM3 skew (T016) were measured before and are not repeated.
+
+### T043 board run 2026-12-24 (owner, Measure image, COM3, motor power off)
+
+loadMeasure after load-check and link-check: ROBOT_LM_PASS, 9580 cycles (95.8 s).
+
+| Value | Measured | Limit |
+|---|---|---|
+| Cycle period | 9987 to 10012 us | goal 10000 us |
+| Longest work in one cycle | 1748 us, 0 cycles over the limit | 2000 us |
+| Encoder sample gap | 10 ms | 20 ms |
+| Telemetry gap on the board / on the PC | 100 ms / 170 ms | 200 ms |
+| RX overflows, UART errors, refused commands, dropped ACKs | 0 | 0 |
+| RTOS heap, smallest free part | 12568 of 15360 B | 2048 B |
+| Smallest free stack: IDLE / defaultTask / Tmr Svc | 82 % / 71 % / 84 % (420 of 512, 368 of 512, 864 of 1024 B) | 25 % |
+| Smallest free stack: motorTask | 58 % (1208 of 2048 B, measured in the last run after the fix) | 25 % |
+
+- load-check 4/4: 300 commands, slowest ACK 51.0 ms; 326 telemetry sets, none lost.
+- link-check 7/7: round trip 22.6 / 26.7 / 42.6 ms (min / median / max); burst 8 of 8.
+- Only about 13 % of the 2 ms work limit is left. Measure again before adding work to this cycle.
+- **Open: 35 of 4500 HELLO frames are not explained.** 361 OFFER replies plus 4104 counted drops
+  give 4465. The firmware has no counter for lines with a wrong CRC, so such a loss is not visible.
+  No MOVE or STOP was lost. load-check now counts lost HELLO frames by the ticket numbers. On the
+  simulator all 4500 arrive.
+  Two more board runs confirmed the loss: 4448 and 4436 of 4500 taken (52 and 64 lost). All 300
+  commands of each run got their ACK. The cause is not known yet. The Measure image now also counts
+  bytes and lines and keeps the text of broken lines, to show whether bytes are lost or changed.
+- An earlier run was not used: the serial port failed during it, and Serial Monitor then held COM3.
+
+### T043: firmware error found and fixed 2026-12-24
+
+**New HELLO, OPEN, MOVE and STOP frames could be refused as "too old".**
+
+- Evidence from the board (image 79b36770d045...): load-check sent 4804 lines, the board received
+  4805 lines (one more line of 51 bytes, not from this run's count), 0 broken lines, 0 UART errors.
+  But only 4446 of 4500 HELLO frames were taken. So the frames were lost after the parser.
+- Cause: the cycle reads its clock first and the UART a little later. When the last byte of a frame
+  came after the next millisecond had started, received_ms was 1 ms later than now_ms. The
+  unsigned subtraction gave 4294967295 ms, and the 100 ms age check in robot_session.c refused it.
+- Effect: a refused MOVE or STOP gets no ACK. A refused STOP does not brake; without new MOVE frames
+  the 500 ms lease still ends DRIVE. No MOVE or STOP was lost in the board runs, but nothing
+  protected them.
+- Fix: frame_is_too_old() in robot_session.c. A frame that ends up to 100 ms after the start of the
+  cycle is new. The 100 ms limit for old frames did not change.
+- Three new tests: HELLO, MOVE and STOP that end during the cycle, the same at the clock wrap, and
+  100 / 101 ms old STOP. With the old code the first two FAIL, with the fix all PASS.
+- After the fix: host 209/209, Python 60/60, all four images without warnings. New SHA256: normal
+  7e6755bfb6ef..., lm 5c0e959d08d1....
+- Fix verified on the board (owner, Measure image 5c0e959d08d1...): load-check 5/5, 4500 of 4500
+  HELLO taken. 361 OFFER replies plus 4139 counted drops give exactly 4500. Slowest ACK 58.0 ms,
+  longest telemetry gap on the PC 159 ms. Before the fix three counted runs lost 52, 64 and 54.
+- loadMeasure of the same run: ROBOT_LM_PASS, 8357 cycles, longest work 1849 us, sample gap 10 ms,
+  telemetry gap 100 ms, no UART errors, no broken lines, nothing refused. The board received exactly
+  what was sent: 4804 lines, 248325 bytes. motorTask stack: 1208 of 2048 B never used (58 %).
+- New normal image (SHA256 7e6755bfb6ef...) on the board: self-test 8/8, link-check 7/7,
+  round trip 24.4 / 26.7 / 43.5 ms, burst 8 of 8.
+- The work time has only about 8 % left to the 2 ms limit in this image (with the byte counters).
+- Open for T043: only the owner decision about the fixed data budget (7200 B, plan.md says 4 KiB).
+- Longest work in this run: 1824 us. This image also counts bytes, so it is a little slower than the
+  first one (1748 us).
+
+## T042: full build and regeneration check 2026-12-24
+
+Commit 6a49daa, clean working tree. Tools: CubeMX 6.16.0, FW_F4 V1.28.3, Arm GCC 13.3.1
+(13.3.rel1.20250523), CMake 4.0.1, Ninja 1.13.1, MSVC 19.44.35221, Python 3.14.0.
+
+- Host tests, new empty build folder: no warnings, 196/196 PASS. Python 52/52 PASS.
+- Firmware from zero (build_g0_pair_probe.py): normal, g0 and fi PASS, no warnings. The SHA256
+  values are the same as in the section about the move to CMake: f4a2b7c57dbc... (normal),
+  ab83a441494f... (g0), 385304d885b4... (fi). Normal image: text 47476, data 16, bss 28016 B.
+- Regeneration: done by the owner on commit 28d3435 the same day. Only .mxproject changed. No
+  firmware source changed after that, and the image SHA256 is still the same.
+- Sources: all .c files in Core/Src are compiled, each once, with one startup file. No test file
+  is in the normal image. Functions of every robot module are in the image. The linker removed two
+  that nobody calls: robot_control_copy_state and robot_link_board_dropped_frames.
+- USER CODE: 144 blocks in Core/ are the same as in 842d059, the last CubeIDE commit. The only new
+  file is freertos_debug.c. Drivers/, Middlewares/ and Core/Startup/ did not change.
+- Debug/ (old CubeIDE output, ignored by git) was not touched. The CMake build is in build/Debug/.
+
+Errors: none. Not run in this task: the board (the same normal image passed self-test 8/8 the
+same day) and GitHub CI for the commits after pull request 1. CI runs only for pull requests
+and pushes to main.
 
 ## G1 limits in the bench tool 2026-12-24
 

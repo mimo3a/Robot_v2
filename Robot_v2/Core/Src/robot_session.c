@@ -35,6 +35,22 @@ static bool older_than(uint32_t now_ms, uint32_t since_ms, uint32_t limit_ms)
     return age_ms > limit_ms;
 }
 
+/* True when a frame waited longer than 100 ms.
+ *
+ * now_ms is the time when the control cycle started. The UART is read a little
+ * later in the same cycle, so a frame can end after now_ms. Such a frame is new.
+ * Without the first check now_ms - received_ms would be a huge number
+ * (0 - 1 gives 4294967295), and we would refuse a new MOVE or STOP as too old. */
+static bool frame_is_too_old(const RobotLinkFrame *frame, uint32_t now_ms)
+{
+    uint32_t ends_after_now_ms = frame->received_ms - now_ms;
+
+    if (ends_after_now_ms <= ROBOT_SESSION_MAX_FRAME_AGE_MS) {
+        return false;
+    }
+    return older_than(now_ms, frame->received_ms, ROBOT_SESSION_MAX_FRAME_AGE_MS);
+}
+
 /* Give the next open ticket number.
  * Returns false when the counter is used up: then the link needs a restart.
  * The counter never wraps back to small numbers, so an old open ticket can
@@ -89,7 +105,7 @@ static bool frame_in_current_session(const RobotSession *session,
     if (!session->link_ready) {
         return false;
     }
-    if (older_than(now_ms, frame->received_ms, ROBOT_SESSION_MAX_FRAME_AGE_MS)) {
+    if (frame_is_too_old(frame, now_ms)) {
         return false;
     }
     if (!same_id(frame->boot_id, session->boot_id)) {
@@ -241,7 +257,7 @@ static void handle_hello(RobotSession *session, const RobotLinkFrame *frame, uin
     if (!session->link_ready) {
         return;
     }
-    if (older_than(now_ms, frame->received_ms, ROBOT_SESSION_MAX_FRAME_AGE_MS)) {
+    if (frame_is_too_old(frame, now_ms)) {
         return;
     }
     if (!take_open_ticket_number(session, &open_ticket)) {
@@ -274,7 +290,7 @@ static void handle_open(RobotSession *session, RobotControl *control,
     if (!session->link_ready) {
         return;
     }
-    if (older_than(now_ms, frame->received_ms, ROBOT_SESSION_MAX_FRAME_AGE_MS)) {
+    if (frame_is_too_old(frame, now_ms)) {
         return;
     }
     if (!same_id(frame->boot_id, session->boot_id)) {

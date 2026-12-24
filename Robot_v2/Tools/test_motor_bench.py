@@ -617,6 +617,106 @@ class RawChangeForHandTurns(unittest.TestCase):
 SIM = os.environ.get("ROBOT_LINK_SIM", "")
 
 
+class LoadBoard(LeaseBoard):
+    """LeaseBoard that also sends telemetry every 100 ms of pretend time.
+
+    Broken boards for the tests:
+      silent_from_s, silent_to_s   no telemetry between these times;
+      no_offers=True               HELLO of the second peer gets no answer;
+      endless_offers=True          every HELLO gets an answer (no byte limit);
+      lose_hello=N                 the N-th HELLO never arrives.
+    """
+
+    def __init__(self, clock, silent_from_s=0.0, silent_to_s=0.0,
+                 no_offers=False, endless_offers=False, lose_hello=0, **broken):
+        super().__init__(clock, **broken)
+        self.start = clock.now
+        self.next_set = clock.now
+        self.snap = 0
+        self.silent_from_s = silent_from_s
+        self.silent_to_s = silent_to_s
+        self.no_offers = no_offers
+        self.endless_offers = endless_offers
+        self.offers_this_second = {}
+        self.lose_hello = lose_hello
+        self.hello_count = 0
+
+    def read(self, size):
+        while self.clock.now >= self.next_set:
+            seconds = self.next_set - self.start
+            if not self.silent_from_s <= seconds < self.silent_to_s:
+                self.snap += 1
+                for body in good_set(self.snap):
+                    self._reply(body)
+            self.next_set += 0.1
+        return super().read(size)
+
+    def _answer(self, fields):
+        if fields[1] == "HELLO":
+            self.hello_count += 1
+            if self.hello_count == self.lose_hello:
+                return
+            self.next_ticket += 1   # like the firmware: also without an OFFER
+        if fields[1] == "HELLO" and self.session_open:
+            second = int(self.clock.now - self.start)
+            count = self.offers_this_second.get(second, 0)
+            if self.no_offers or (count >= 8 and not self.endless_offers):
+                return
+            self.offers_this_second[second] = count + 1
+        super()._answer(fields)
+
+
+class LoadCheck(unittest.TestCase):
+
+    def run_on(self, **broken):
+        fake_clock = FakeClock()
+        self.board = LoadBoard(fake_clock, **broken)
+        return motor_bench.run_load_check(timed_link(self.board, fake_clock), steps=50)
+
+    def last_command(self, board):
+        """The last MOVE or STOP. A HELLO after it changes nothing on the wheels."""
+        return [name for name in board.names() if name in ("MOVE", "STOP")][-1]
+
+    def test_good_board_passes_and_ends_with_stop(self):
+        self.assertTrue(self.run_on())
+        self.assertEqual(self.last_command(self.board), "STOP")
+        self.assertEqual(self.board.names().count("MOVE"), 45)
+        self.assertEqual(self.board.names().count("STOP"), 6)
+
+    def test_speed_stays_at_10_percent_and_both_wheels_turn_round(self):
+        self.run_on()
+        speeds = {(f[5], f[6]) for f in self.board.written if f[1] == "MOVE"}
+        self.assertEqual(speeds, {("10", "-10"), ("-10", "10")})
+
+    def test_telemetry_pause_of_more_than_200_ms_fails(self):
+        self.assertFalse(self.run_on(silent_from_s=2.05, silent_to_s=2.35))
+        self.assertEqual(self.last_command(self.board), "STOP")
+
+    def test_missing_ack_fails(self):
+        fake_clock = FakeClock()
+        board = LoadBoard(fake_clock)
+        normal_answer = board._answer
+
+        def lose_one_ack(fields):
+            if fields[1] == "MOVE" and fields[4] == "7":
+                return
+            normal_answer(fields)
+
+        board._answer = lose_one_ack
+        self.assertFalse(motor_bench.run_load_check(timed_link(board, fake_clock), steps=50))
+        self.assertEqual(self.last_command(board), "STOP")
+
+    def test_one_lost_hello_fails(self):
+        self.assertFalse(self.run_on(lose_hello=100))
+
+    def test_no_offer_or_too_many_offers_fail(self):
+        self.assertFalse(self.run_on(no_offers=True))
+        self.assertFalse(self.run_on(endless_offers=True))
+
+    def test_needs_no_motor_power_flag(self):
+        self.assertEqual(motor_bench.main(["--port", "COM_NOT_USED", "load-check"]), 2)
+
+
 @unittest.skipUnless(SIM and os.path.isfile(SIM), "set ROBOT_LINK_SIM to the link_sim program")
 class AgainstFirmwareCode(unittest.TestCase):
 
@@ -639,6 +739,20 @@ class AgainstFirmwareCode(unittest.TestCase):
         motor_bench.check_round_trip(self.link, check)
         motor_bench.check_burst(self.link, check)
         self.assertEqual([passed for _, passed in results], [True, True, True], results)
+
+    def test_load_check(self):
+        self.link.telemetry_monitor = motor_bench.TelemetryMonitor(self.link.clock())
+        self.link.count_offers = True
+        self.link.open_session()
+        ack_times_ms = motor_bench.run_load_steps(self.link, 20)
+        self.assertNotIn(None, ack_times_ms)
+
+        # Simulator time moves only 10 ms per line. These 110 broken lines
+        # move it by more than 1 s, so the next OFFER is allowed again.
+        for _ in range(110):
+            self.link.send_raw(b"x\n")
+        self.assertEqual(motor_bench.count_taken_hellos(self.link),
+                         20 * motor_bench.LOAD_HELLO_PER_STEP)
 
     def test_real_telemetry_lines_make_complete_sets(self):
         # The simulator runs one 10 ms cycle per received line; telemetry

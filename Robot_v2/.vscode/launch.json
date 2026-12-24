@@ -75,6 +75,31 @@
         "port": "60000",
         "driver": "freertos"
       }
+    },
+    {
+      "name": "F407: load measurement firmware (motor power OFF)",
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Build load measurement firmware",
+      "deviceName": "STM32F407VG",
+      "deviceCore": "Cortex-M4",
+      "deviceStopWDGOnHalt": true,
+      "runEntry": "main",
+      "imagesAndSymbols": [
+        {
+          "imageFileName": "${workspaceFolder}/build/Measure/Robot_v2.elf"
+        }
+      ],
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": "4"
+      },
+      "serverRtos": {
+        "enabled": true,
+        "port": "60000",
+        "driver": "freertos"
+      }
     }
   ]
 }

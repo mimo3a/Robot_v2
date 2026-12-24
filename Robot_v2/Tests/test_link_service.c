@@ -69,14 +69,20 @@ static void run_ms(uint32_t milliseconds)
     }
 }
 
-/* The peer sends one frame: body + '*' + CRC + LF. It arrives now. */
-static void peer_sends(const char *body)
+/* The peer sends one frame: body + '*' + CRC + LF. It arrives at arrival_ms. */
+static void peer_sends_at(const char *body, uint32_t arrival_ms)
 {
     char line[300];
     unsigned long crc = (unsigned long)robot_link_crc32(body, strlen(body));
 
     snprintf(line, sizeof(line), "%s*%08lX\n", body, crc);
-    fake_link_board_receive_text(line, now_ms);
+    fake_link_board_receive_text(line, arrival_ms);
+}
+
+/* The same, but the frame arrives now. */
+static void peer_sends(const char *body)
+{
+    peer_sends_at(body, now_ms);
 }
 
 /* True when a sent line has a correct CRC and ends with LF. */
@@ -675,6 +681,69 @@ static int normal_traffic_budget(void)
     CHECK(rig.control.state == ROBOT_CONTROL_DRIVE);
     return 0;
 }
+/* The board reads its clock at the start of the cycle and then reads the UART.
+ * A frame can end during that time. Then its arrival time is a little later
+ * than the time of the cycle. Such a frame is new, not old (found in T043). */
+static int check_frames_that_end_during_the_cycle(void)
+{
+    char body[200];
+    char ack[200];
+    unsigned long long session = open_session();
+
+    CHECK(session != 0u);
+
+    peer_sends_at("V1 HELLO " PEER, now_ms + 1u);
+    cycle();
+    CHECK(newest_line_starts_with("V1 OFFER "));
+
+    snprintf(body, sizeof(body), "V1 MOVE " BOOT " %llu 1 30 30", session);
+    peer_sends_at(body, now_ms + 1u);
+    cycle();
+    expected_ack(ack, sizeof(ack), session, 1u, "DRIVE");
+    CHECK(newest_line_starts_with(ack));
+
+    snprintf(body, sizeof(body), "V1 STOP " BOOT " %llu 2", session);
+    peer_sends_at(body, now_ms + 1u);
+    cycle();
+    expected_ack(ack, sizeof(ack), session, 2u, "BRAKE");
+    CHECK(newest_line_starts_with(ack));
+    return 0;
+}
+
+static int frame_ends_during_cycle(void)
+{
+    start();
+    return check_frames_that_end_during_the_cycle();
+}
+
+/* The same at the moment when the millisecond clock goes back to 0. */
+static int frame_ends_during_cycle_at_clock_wrap(void)
+{
+    start();
+    now_ms = UINT32_MAX;
+    return check_frames_that_end_during_the_cycle();
+}
+
+/* The 100 ms age limit still works: 100 ms is allowed, 101 ms is too old. */
+static int old_stop_still_refused(void)
+{
+    char body[200];
+    unsigned long long session;
+
+    start();
+    session = open_session();
+    CHECK(session != 0u);
+
+    snprintf(body, sizeof(body), "V1 STOP " BOOT " %llu 1", session);
+    peer_sends_at(body, now_ms - 101u);
+    cycle();
+    CHECK(fake_link_board_sent_count() == 0u);
+
+    peer_sends_at(body, now_ms - 100u);
+    cycle();
+    CHECK(fake_link_board_sent_count() == 1u);
+    return 0;
+}
 
 typedef struct {
     const char *name;
@@ -703,6 +772,9 @@ static const TestCase test_cases[] = {
     {"offer_keeps_room_for_telemetry", offer_keeps_room_for_telemetry},
     {"normal_traffic_budget", normal_traffic_budget},
     {"ack_not_limited", ack_not_limited},
+    {"frame_ends_during_cycle", frame_ends_during_cycle},
+    {"frame_ends_during_cycle_at_clock_wrap", frame_ends_during_cycle_at_clock_wrap},
+    {"old_stop_still_refused", old_stop_still_refused},
 };
 
 int main(int argc, char **argv)

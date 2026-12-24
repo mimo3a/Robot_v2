@@ -1,10 +1,11 @@
-"""Build and check the normal, G0 and fault-injection images with CMake.
+"""Build and check the normal image and the three test images with CMake.
 
 Never flashes a board. Profiles (each one uses a preset from CMakePresets.json):
 - normal (preset Debug): the normal firmware, no test code at all.
 - g0 (preset G0): G0 pair probe (ROBOT_G0_PAIR_PROBE=1).
 - fi (preset FaultInject): fault injection for T023/T024
   (ROBOT_G0_PAIR_PROBE=1 and ROBOT_FAULT_INJECT=1).
+- lm (preset Measure): load measurement for T043 (ROBOT_LOAD_MEASURE=1).
 Each image is checked so that test symbols never leak into an image without them.
 
 The source files and compiler flags come only from CMake. This script has no own list.
@@ -18,9 +19,9 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-PRESETS = {'normal': 'Debug', 'g0': 'G0', 'fi': 'FaultInject'}
+PRESETS = {'normal': 'Debug', 'g0': 'G0', 'fi': 'FaultInject', 'lm': 'Measure'}
 ELF_NAMES = {'normal': 'Robot_v2_NORMAL.elf', 'g0': 'Robot_v2_G0_PAIR_PROBE.elf',
-             'fi': 'Robot_v2_FAULT_INJECT.elf'}
+             'fi': 'Robot_v2_FAULT_INJECT.elf', 'lm': 'Robot_v2_LOAD_MEASURE.elf'}
 # These files decide how the image is built, so their hashes go into the manifest.
 BUILD_FILES = ['CMakeLists.txt', 'CMakePresets.json', 'cmake/gcc-arm-none-eabi.cmake',
                'cmake/stm32cubemx/CMakeLists.txt', 'STM32F407XX_FLASH.ld']
@@ -67,18 +68,28 @@ def check_symbols(profile, symbols):
     has_probe = ' g0Probe' in symbols and ' robot_g0_probe_poll' in symbols
     has_fault_inject = (' faultInjectProbe' in symbols
                         and ' robot_fault_inject_cycle_end' in symbols)
+    has_measure = (' loadMeasure' in symbols
+                   and ' robot_load_measure_cycle_begin' in symbols
+                   and ' robot_load_measure_cycle_end' in symbols)
+    if profile == 'lm' and not has_measure:
+        raise RuntimeError('Load measurement symbols missing from test image')
+    if profile != 'lm':
+        for name in ('loadMeasure', 'robot_load_measure_', 'robot_lm_port_'):
+            if name in symbols:
+                raise RuntimeError('Load measurement symbols leaked into ' + profile + ' image')
+
     if profile in {'g0', 'fi'} and not has_probe:
         raise RuntimeError('G0 symbols missing from test image')
     if profile == 'fi' and not has_fault_inject:
         raise RuntimeError('Fault-injection symbols missing from test image')
 
-    if profile == 'normal' and ('g0Probe' in symbols or 'robot_g0_probe_' in symbols):
-        raise RuntimeError('Test symbols leaked into normal image')
+    if profile in {'normal', 'lm'} and ('g0Probe' in symbols or 'robot_g0_probe_' in symbols):
+        raise RuntimeError('Test symbols leaked into ' + profile + ' image')
     if profile != 'fi':
         for name in ('faultInjectProbe', 'robot_fault_inject_', 'robot_fi_port_'):
             if name in symbols:
                 raise RuntimeError('Fault-injection symbols leaked into ' + profile + ' image')
-    return has_probe, has_fault_inject
+    return has_probe, has_fault_inject, has_measure
 
 
 def build(profile, gcc_bin):
@@ -122,7 +133,7 @@ def build(profile, gcc_bin):
         shutil.copyfile(build_dir / 'Robot_v2.map', output / 'image.map')
 
         symbols = run('arm-none-eabi-nm', elf)
-        has_probe, has_fault_inject = check_symbols(profile, symbols)
+        has_probe, has_fault_inject, has_measure = check_symbols(profile, symbols)
         size = run('arm-none-eabi-size', elf)
         compiler = run('arm-none-eabi-gcc', '--version').splitlines()[0]
 
@@ -130,6 +141,7 @@ def build(profile, gcc_bin):
                         compiler=compiler,
                         probe_symbols_present=has_probe,
                         fault_inject_symbols_present=has_fault_inject,
+                        load_measure_symbols_present=has_measure,
                         commit_diagnostic_present=True,
                         ioc_sha256=sha(ROOT / 'Robot_v2.ioc'),
                         build_files=hashes([ROOT / name for name in BUILD_FILES]),
@@ -146,8 +158,8 @@ def build(profile, gcc_bin):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    # 'both' keeps its old meaning (normal and g0); 'all' adds the fault-injection image.
-    parser.add_argument('--profile', choices=['normal', 'g0', 'fi', 'both', 'all'], default='all')
+    # 'both' keeps its old meaning (normal and g0); 'all' means every image.
+    parser.add_argument('--profile', choices=['normal', 'g0', 'fi', 'lm', 'both', 'all'], default='all')
     parser.add_argument('--toolchain-bin', type=Path,
                         help='bin directory of another Arm GCC (default: the one from VS Code)')
     args = parser.parse_args()
@@ -155,6 +167,6 @@ if __name__ == '__main__':
         gcc_bin = find_bundle_bin('gnu-tools-for-stm32/13.3*')
     else:
         gcc_bin = args.toolchain_bin.resolve()
-    groups = {'both': ['normal', 'g0'], 'all': ['normal', 'g0', 'fi']}
+    groups = {'both': ['normal', 'g0'], 'all': ['normal', 'g0', 'fi', 'lm']}
     for profile in groups.get(args.profile, [args.profile]):
         build(profile, gcc_bin)

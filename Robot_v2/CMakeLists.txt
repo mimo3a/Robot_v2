@@ -73,9 +73,9 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 #   normal: the robot firmware, no test code.
 #   g0:     timing probe for the logic analyzer.
 #   fi:     fault injection (it also needs the timing probe).
-set(ROBOT_PROFILE "normal" CACHE STRING "Firmware image: normal, g0 or fi")
-if(NOT ROBOT_PROFILE MATCHES "^(normal|g0|fi)$")
-    message(FATAL_ERROR "ROBOT_PROFILE must be normal, g0 or fi")
+set(ROBOT_PROFILE "normal" CACHE STRING "Firmware image: normal, g0, fi or lm")
+if(NOT ROBOT_PROFILE MATCHES "^(normal|g0|fi|lm)$")
+    message(FATAL_ERROR "ROBOT_PROFILE must be normal, g0, fi or lm")
 endif()
 
 set(ROBOT_SOURCES
@@ -94,6 +94,7 @@ set(ROBOT_SOURCES
 
 set(ROBOT_PROBE_FLAG 0)
 set(ROBOT_FAULT_FLAG 0)
+set(ROBOT_MEASURE_FLAG 0)
 if(ROBOT_PROFILE MATCHES "^(g0|fi)$")
     set(ROBOT_PROBE_FLAG 1)
     list(APPEND ROBOT_SOURCES Tests/target/robot_g0_pair_probe.c)
@@ -105,12 +106,21 @@ if(ROBOT_PROFILE STREQUAL "fi")
         Tests/target/robot_fault_injection_stm32.c
     )
 endif()
+# Load measurement (T043): the normal firmware plus counters for time and memory.
+if(ROBOT_PROFILE STREQUAL "lm")
+    set(ROBOT_MEASURE_FLAG 1)
+    list(APPEND ROBOT_SOURCES
+        Tests/target/robot_load_measure.c
+        Tests/target/robot_load_measure_stm32.c
+    )
+endif()
 
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${ROBOT_SOURCES})
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE Tests/target)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     ROBOT_G0_PAIR_PROBE=${ROBOT_PROBE_FLAG}
     ROBOT_FAULT_INJECT=${ROBOT_FAULT_FLAG}
+    ROBOT_LOAD_MEASURE=${ROBOT_MEASURE_FLAG}
 )
 
 # Our own code gets more warnings than the ST libraries.

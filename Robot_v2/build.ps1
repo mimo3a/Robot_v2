@@ -1,6 +1,6 @@
 # Builds the firmware with the ST tools that VS Code installs. Never flashes the board.
-# Usage: ./build.ps1 [-Preset Debug|Release|G0|FaultInject]
-param([ValidateSet('Debug', 'Release', 'G0', 'FaultInject')][string]$Preset = 'Debug')
+# Usage: ./build.ps1 [-Preset Debug|Release|G0|FaultInject|Measure]
+param([ValidateSet('Debug', 'Release', 'G0', 'FaultInject', 'Measure')][string]$Preset = 'Debug')
 
 $bundles = Join-Path $env:LOCALAPPDATA 'stm32cube\bundles'
 foreach ($tool in 'gnu-tools-for-stm32\13.3*', 'cmake\4.*', 'ninja\1.*') {

@@ -29,6 +29,7 @@ CubeMX настраивает выводы и периферию. Код пиш�
 | `Release` | обычная прошивка с другой оптимизацией. **На плате пока не использовать**: время работы не измерено | `build/Release/` |
 | `G0` | проверка времени логическим анализатором | `build/G0/` |
 | `FaultInject` | проверка аварий | `build/FaultInject/` |
+| `Measure` | замер времени и памяти на плате (T043), см. [LOAD_MEASURE.md](Tests/target/LOAD_MEASURE.md) | `build/Measure/` |
 
 В каждой папке: `Robot_v2.elf`, `Robot_v2.bin`, `Robot_v2.hex`, `Robot_v2.map`.
 
@@ -76,7 +77,7 @@ CubeMX настраивает выводы и периферию. Код пиш�
 python -I Tests/target/build_g0_pair_probe.py --profile all
 ```
 
-Скрипт собирает обычную, G0 и аварийную прошивки с нуля. Он проверяет, что нет предупреждений
+Скрипт собирает с нуля обычную прошивку и три тестовые: G0, аварийную и для замеров. Он проверяет, что нет предупреждений
 и что тестовый код не попал в обычную прошивку, и записывает хеши в
 `Tests/build/g0-pair-probe/<профиль>/manifest.json`.
 
@@ -85,5 +86,5 @@ python -I Tests/target/build_g0_pair_probe.py --profile all
 Команды для тестов: [Tests/README.md](Tests/README.md).
 
 GitHub Actions (`.github/workflows/ci.yml` в корне git) на каждый pull request собирает
-Debug, G0 и FaultInject и запускает тесты C и Python. Общий результат: проверка `ci`.
+Debug, G0, FaultInject и Measure и запускает тесты C и Python. Общий результат: проверка `ci`.
 CI не прошивает плату и не заменяет проверки на железе.

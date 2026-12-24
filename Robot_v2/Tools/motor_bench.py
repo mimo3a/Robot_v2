@@ -23,12 +23,20 @@ Commands:
              the motor power must be off) and, with --with-reset, a board
              reset. Ends with STOP.
 
+  load-check Heavy UART traffic for 30 s (T043). Needs --no-motor-power: it
+             sends MOVE 10 -10 and MOVE -10 10 in turn, so EN and PWM pins
+             switch on. Between them it sends many HELLO frames of a second
+             peer. It checks that every command gets its ACK in time and
+             that the telemetry keeps coming. Ends with STOP, then one
+             more HELLO shows if any HELLO was lost.
+
 Examples (COM7 is an example; use your adapter's port):
   python Robot_v2/Tools/motor_bench.py --port COM7 status
   python Robot_v2/Tools/motor_bench.py --port COM7 move --left 10 --right 0 --duration-ms 1000
   python Robot_v2/Tools/motor_bench.py --port COM7 stop --observe-ms 2000
   python Robot_v2/Tools/motor_bench.py --port COM7 self-test --no-motor-power
   python Robot_v2/Tools/motor_bench.py --port COM7 link-check --no-motor-power --with-reset
+  python Robot_v2/Tools/motor_bench.py --port COM7 load-check --no-motor-power
 
 Instead of --port, --sim PATH runs the link simulator (Tests/link_sim.c,
 real firmware code on the PC). Then no board is needed.
@@ -258,23 +266,34 @@ class BenchLink:
         self.log = log
         self.reader = LineReader()
         self.waiting_frames = []      # valid frames received but not yet used
+        self.sent_lines = 0           # everything sent, to compare with the board
+        self.sent_bytes = 0
         self.bad_frames = 0           # lines with a wrong format or CRC
         self.other_frames = 0         # valid frames nobody waited for
         self.telemetry_frames = 0     # STATE/ENC lines skipped while waiting
         # Optional TelemetryMonitor. When set, STATE/ENC lines that arrive
         # while we wait for a reply are given to it instead of being lost.
         self.telemetry_monitor = None
+        # Set to True to only count OFFER frames, not print them. load-check
+        # asks for many of them on purpose.
+        self.count_offers = False
+        self.offer_count = 0
+        self.offer_bytes = 0
 
         # A new random peer ID for every run of the tool.
         self.peer_id = secrets.token_hex(16).upper()
         self.boot_id = None
         self.session = None
+        self.open_ticket = None       # ticket number of our last OFFER
         self.next_sequence = 1
 
     # -- sending and receiving ------------------------------------------------
 
     def send(self, body):
-        self.port.write(make_frame(body))
+        frame = make_frame(body)
+        self.port.write(frame)
+        self.sent_lines += 1
+        self.sent_bytes += len(frame)
 
     def send_raw(self, data):
         """Send bytes as they are (self-test uses it for a broken frame)."""
@@ -311,6 +330,10 @@ class BenchLink:
                     self.telemetry_frames += 1
                     if self.telemetry_monitor is not None:
                         self.telemetry_monitor.add(fields, self.clock())
+                    continue
+                if self.count_offers and fields[1] == "OFFER":
+                    self.offer_count += 1
+                    self.offer_bytes += len(make_frame(" ".join(fields)))
                     continue
                 self.other_frames += 1
                 self.log("  (other frame: " + " ".join(fields) + ")")
@@ -352,6 +375,7 @@ class BenchLink:
 
         self.boot_id = boot_id
         self.session = int(opened[4])
+        self.open_ticket = int(open_ticket)
         self.next_sequence = 1
 
     def _take_sequence(self):
@@ -1119,6 +1143,135 @@ def run_link_check(link, with_reset, ask=input):
 
 
 # ---------------------------------------------------------------------------
+# load-check (T043): heavy UART traffic on the real board
+# ---------------------------------------------------------------------------
+
+LOAD_STEPS = 300              # one step every 100 ms: 30 seconds
+LOAD_STOP_EVERY = 10          # every 10th step sends STOP instead of MOVE
+# HELLO is the shortest frame, so it gives the most frames per second.
+# One command and 15 HELLO frames fill about 75 % of the line in 100 ms.
+LOAD_HELLO_PER_STEP = 15
+OFFER_PAUSE_S = 1.2           # longer than one 1 s window: then an OFFER is allowed again
+OFFER_BYTES_PER_WINDOW = 1000  # contract: OFFER and OPENED get 1000 bytes per 1 s window
+
+
+def send_load_command(link, step):
+    """Send one MOVE or STOP. Returns (sequence number, expected state)."""
+    sequence = link._take_sequence()
+    if step % LOAD_STOP_EVERY == LOAD_STOP_EVERY - 1:
+        link.send(f"V1 STOP {link.boot_id} {link.session} {sequence}")
+        return sequence, "BRAKE"
+
+    # Turn both wheels round every time: this is the longest work for the board.
+    speed = CHECK_SPEED
+    if step % 2 == 1:
+        speed = -CHECK_SPEED
+    link.send(f"V1 MOVE {link.boot_id} {link.session} {sequence} {speed} {-speed}")
+    return sequence, "DRIVE"
+
+
+def run_load_steps(link, steps):
+    """Send the traffic. Returns the ACK times in ms; None where the ACK was
+    missing, late or had a wrong state."""
+    visitor_id = secrets.token_hex(16).upper()  # the second peer; it never opens a session
+    ack_times_ms = []
+    for step in range(steps):
+        started = link.clock()
+        sequence, expected_state = send_load_command(link, step)
+        for _ in range(LOAD_HELLO_PER_STEP):
+            link.send(f"V1 HELLO {visitor_id}")
+
+        state = link._wait_for_ack(sequence, ACK_TIMEOUT_S)
+        ack_time_ms = (link.clock() - started) * 1000.0
+        if state != expected_state:
+            link.log(f"  step {step}: expected {expected_state}, got {state}")
+            ack_time_ms = None
+        ack_times_ms.append(ack_time_ms)
+
+        # Read everything else until the next step starts.
+        rest_s = started + MOVE_PERIOD_S - link.clock()
+        if rest_s > 0.0:
+            link.wait_for(lambda fields: False, rest_s)
+        link.telemetry_monitor.check_time(link.clock())
+    return ack_times_ms
+
+
+def count_taken_hellos(link):
+    """How many HELLO frames the board took since our session was opened.
+
+    The board gives every HELLO a new ticket number, one higher than before.
+    It does so even when it may not send the OFFER. So the numbers show how
+    many HELLO frames really arrived. Returns None when no OFFER comes.
+    """
+    # Keep reading in this pause, so the telemetry times stay right.
+    link.wait_for(lambda fields: False, OFFER_PAUSE_S)
+    peer_id = secrets.token_hex(16).upper()
+    link.send(f"V1 HELLO {peer_id}")
+
+    def is_our_offer(fields):
+        return len(fields) == 5 and fields[1] == "OFFER" and fields[3] == peer_id
+
+    offer = link.wait_for(is_our_offer, REPLY_TIMEOUT_S)
+    if offer is None:
+        return None
+    # The last HELLO, the one sent here, is not part of the traffic.
+    return int(offer[4]) - link.open_ticket - 1
+
+
+def run_load_check(link, steps=LOAD_STEPS):
+    """T043 traffic. Returns True when all checks pass. Always ends with STOP."""
+    results = []
+
+    def check(name, passed):
+        results.append(passed)
+        mark = "PASS" if passed else "FAIL"
+        link.log(f"  {mark}  {name}")
+
+    link.open_session()
+    link.log(f"Session {link.session} open. Heavy traffic for {steps * MOVE_PERIOD_S:.0f} s...")
+    monitor = TelemetryMonitor(link.clock())
+    link.telemetry_monitor = monitor
+    link.count_offers = True
+    started = link.clock()
+    try:
+        ack_times_ms = run_load_steps(link, steps)
+        duration_s = link.clock() - started
+    finally:
+        send_final_stop(link)
+    taken_hellos = count_taken_hellos(link)
+
+    good_times = [time_ms for time_ms in ack_times_ms if time_ms is not None]
+    if good_times:
+        link.log(f"  slowest ACK: {max(good_times):.1f} ms")
+    link.log(f"  telemetry: {monitor.complete_sets} complete sets, longest gap "
+             f"{monitor.longest_gap_s * 1000.0:.0f} ms, missing {monitor.missing_ids}, "
+             f"incomplete {monitor.incomplete_sets}")
+    link.log(f"  OFFER replies: {link.offer_count}, {link.offer_bytes} bytes "
+             f"in {duration_s:.1f} s")
+
+    check(f"all {steps} commands got the right ACK within {ACK_TIMEOUT_S * 1000:.0f} ms",
+          len(good_times) == steps)
+    check("telemetry never missing for more than 200 ms, no set lost",
+          monitor.complete_sets > 0 and monitor.unavailable_count == 0
+          and monitor.longest_gap_s <= STATUS_UNAVAILABLE_S
+          and monitor.missing_ids == 0 and monitor.incomplete_sets == 0)
+    check("no broken line received", link.bad_frames == 0 and monitor.bad_lines == 0)
+
+    # The time may touch one more window at its start and one more at its end.
+    allowed_bytes = OFFER_BYTES_PER_WINDOW * (int(duration_s) + 2)
+    sent_hellos = steps * LOAD_HELLO_PER_STEP
+    link.log(f"  HELLO frames: sent {sent_hellos}, taken by the board {taken_hellos}")
+    link.log(f"  all frames of this run: {link.sent_lines} lines, {link.sent_bytes} bytes "
+             "(compare with loadMeasure.rx_lines and rx_bytes after a restart)")
+    check("no HELLO lost on the way to the board", taken_hellos == sent_hellos)
+    check("the board answered HELLO, but stayed inside its OFFER limit",
+          0 < link.offer_bytes <= allowed_bytes)
+
+    link.log(f"Load check: {results.count(True)} of {len(results)} passed.")
+    return all(results)
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
@@ -1156,6 +1309,11 @@ def build_parser():
                             help="confirm that the motor power is removed")
     link_check.add_argument("--with-reset", action="store_true",
                             help="also check a board reset (asks you to press RESET)")
+
+    load_check = commands.add_parser("load-check",
+                                      help="T043 heavy UART traffic, motor power removed")
+    load_check.add_argument("--no-motor-power", action="store_true",
+                            help="confirm that the motor power is removed")
 
     self_test = commands.add_parser("self-test", help="protocol checks, motor power removed")
     self_test.add_argument("--no-motor-power", action="store_true",
@@ -1197,6 +1355,8 @@ def check_arguments(args):
             return f"--observe-ms must be 0..{MAX_OBSERVE_MS}"
     if args.command == "link-check" and not args.no_motor_power:
         return "link-check needs --no-motor-power: remove the motor power first"
+    if args.command == "load-check" and not args.no_motor_power:
+        return "load-check needs --no-motor-power: remove the motor power first"
     if args.command == "self-test" and not args.no_motor_power:
         return "self-test needs --no-motor-power: remove the motor power first"
     return None
@@ -1213,6 +1373,10 @@ def run_command(link, args):
         return run_stop(link, args.observe_ms)
     if args.command == "link-check":
         if run_link_check(link, args.with_reset):
+            return 0
+        return 1
+    if args.command == "load-check":
+        if run_load_check(link):
             return 0
         return 1
     if run_self_test(link):

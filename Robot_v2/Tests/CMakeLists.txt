@@ -92,6 +92,11 @@ target_include_directories(fault_injection_tests PRIVATE support target ../Core/
 target_compile_definitions(fault_injection_tests PRIVATE ROBOT_G0_PAIR_PROBE=1 ROBOT_FAULT_INJECT=1)
 target_link_libraries(fault_injection_tests PRIVATE fake_robot_hw)
 
+# Load measurement test image (T043): real module, pretend clock and memory.
+add_executable(load_measure_tests test_load_measure.c target/robot_load_measure.c)
+target_include_directories(load_measure_tests PRIVATE target ../Core/Inc)
+target_compile_definitions(load_measure_tests PRIVATE ROBOT_LOAD_MEASURE=1)
+
 # Bench link frame format (T027 tests, T029 parser). The default adapter
 # wraps the real parser in robot_link.c. The historical RED placeholder
 # (support/link_test_adapter_missing.c) can still be selected with this
@@ -131,7 +136,7 @@ foreach(target link_session_tests control_move_tests)
 endforeach()
 
 foreach(target fake_robot_hw harness_smoke encoder_tests control_stop_tests control_fault_tests hw_brake_tests hw_drive_tests link_service_tests link_sim telemetry_tests g0_probe_tests
-               fault_injection_tests link_framing_tests link_buffer_tests
+               fault_injection_tests load_measure_tests link_framing_tests link_buffer_tests
                link_session_tests control_move_tests)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
@@ -169,6 +174,12 @@ foreach(case unarmed_feeds_every_cycle bad_scenario_fails_safe healthy_disabled
              detected_fatal staging_fault_marks_origin)
     add_test(NAME fault_inject_${case} COMMAND fault_injection_tests ${case})
     set_tests_properties(fault_inject_${case} PROPERTIES LABELS "fault_inject")
+endforeach()
+
+foreach(case healthy_run_passes work_time_limit counter_wrap sample_gap_limit
+             telemetry_gap_limit link_losses bad_lines memory_limits unknown_tasks problem_is_kept)
+    add_test(NAME load_measure_${case} COMMAND load_measure_tests ${case})
+    set_tests_properties(load_measure_${case} PROPERTIES LABELS "load_measure")
 endforeach()
 
 foreach(case pending_is_not_applied trace_oracle_boundaries brake_entry brake_exit
@@ -244,7 +255,9 @@ foreach(case hello_gets_offer open_move_stop bad_crc_ignored frame_over_two_cycl
              fifth_frame_refused largest_numbers_in_text
              telemetry_every_100ms telemetry_without_session no_telemetry_without_boot_id
              ack_goes_before_telemetry telemetry_waits_for_room hello_flood_keeps_budget
-             offer_keeps_room_for_telemetry normal_traffic_budget ack_not_limited)
+             offer_keeps_room_for_telemetry normal_traffic_budget ack_not_limited
+             frame_ends_during_cycle frame_ends_during_cycle_at_clock_wrap
+             old_stop_still_refused)
     add_test(NAME service_${case} COMMAND link_service_tests ${case})
     set_tests_properties(service_${case} PROPERTIES LABELS "link_service")
 endforeach()

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [Debug, G0, FaultInject]
+        preset: [Debug, G0, FaultInject, Measure]
     defaults:
       run:
         working-directory: Robot_v2
@@ -47,7 +47,7 @@ jobs:
         if: matrix.preset == 'Debug'
         run: |
           arm-none-eabi-nm build/Debug/Robot_v2.elf > symbols.txt
-          if grep -E 'g0Probe|robot_g0_probe_|faultInjectProbe|robot_fault_inject_|robot_fi_port_' symbols.txt; then
+          if grep -E 'g0Probe|robot_g0_probe_|faultInjectProbe|robot_fault_inject_|robot_fi_port_|loadMeasure|robot_load_measure_|robot_lm_port_' symbols.txt; then
             echo "Test code found in the normal firmware"
             exit 1
           fi

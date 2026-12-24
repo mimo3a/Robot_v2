@@ -55,7 +55,7 @@ restart; never wrap identifiers silently.
 
 A peer normally sends MOVE at 10 Hz. Keep at most one MOVE outstanding and wait for ACK.
 Send only the newest demand: never queue old MOVEs on the peer side (a MOVE delayed in the
-peer's own buffers cannot be recognised by the MCU and may drive for up to one 500 ms lease). Nonzero MOVE lease is 500 ms from the control-task atomic semantic commit. The parser supplies the complete-frame receipt tick; events waiting >100 ms are rejected. Control rechecks the accepted deadline and fatal latch before applying staged hardware changes. A stale queued command never starts a new 500 ms period.
+peer's own buffers cannot be recognised by the MCU and may drive for up to one 500 ms lease). Nonzero MOVE lease is 500 ms from the control-task atomic semantic commit. The parser supplies the complete-frame receipt tick; events waiting >100 ms are rejected (a frame that ends just after the control cycle read its clock is new, not old). Control rechecks the accepted deadline and fatal latch before applying staged hardware changes. A stale queued command never starts a new 500 ms period.
 Both-zero MOVE disables (not BRAKE); STOP brakes indefinitely while healthy. A new valid MOVE
 may leave BRAKE. No session refresh or telemetry request can keep DRIVE alive.
 
