@@ -1,8 +1,8 @@
 # T044 electrical check before the first motor run
 
-Status (2026-12-24): **OPEN.** Parts 2, 3 and 4 are done. Part 4 failed on the left driver first and is
-good after a repair. Next: part 5.
-Fill in the empty cells.
+Status (2026-12-25): **DONE.** The wiring is good enough for the limited first runs in T045 (G1).
+Two faults were found and repaired: flux between LPWM and L_EN on the left side, and a bad left driver module.
+All values are reports from the owner. Where the owner gave no number, the table says so.
 
 This check answers one question: is the wiring safe enough for the first short motor runs (T045)?
 The rules for those runs are G1 in the [hardware contract](../contracts/hardware.md).
@@ -25,9 +25,9 @@ You need: a multimeter, a laboratory supply with current limit, one 10 kOhm resi
 |---|---|---|---|---|
 | 1.1 | Voltage on the motor label | Must be readable or known from the seller | 12 V (from the order) | 12 V (from the order) |
 | 1.2 | Current on the motor label or seller page (normal / stall) | Write "unknown" if not given | Seller page: 0.04 A no load, 0.3 A normal, 1.4 A stall | The same |
-| 1.3 | Text on the small logic chip of the driver module (near the 8 signal pins) | See the note | | |
+| 1.3 | Text on the small logic chip of the driver module (near the 8 signal pins) | See the note | SN74HC244 (photo of one module) | 74HC244 (new module) |
 | 1.4 | Allowed motor voltage of the module (label or seller page) | Not lower than 1.1 | Seller page: 6-27 V | The same |
-| 1.5 | Heat sink on the module | Fixed, touches no other metal | | |
+| 1.5 | Heat sink on the module | Fixed, touches no other metal | Yes | Yes |
 
 **Facts from the seller pages** (screenshots from the owner, 2026-12-24; these are not measurements):
 
@@ -183,7 +183,7 @@ Prepare the supply before you connect it to the robot:
 
 | No. | What | Limit | Value |
 |---|---|---|---|
-| 5.1 | Output voltage, set and measured with the multimeter | Not higher than the lowest value in 1.1 | |
+| 5.1 | Output voltage, set and measured with the multimeter | Not higher than the lowest value in 1.1 | About 12 V (11.9 V seen at M+) |
 | 5.2 | Current limit | 0.2 A for this part | |
 
 Then:
@@ -195,8 +195,8 @@ Then:
 
 | No. | What | Limit | Right | Left |
 |---|---|---|---|---|
-| 5.3 | Voltage between B+ and B- | Same as 5.1, and the right polarity | | |
-| 5.4 | Current shown by the supply | Below 0.05 A | | |
+| 5.3 | Voltage between B+ and B- | Same as 5.1, and the right polarity | OK (no numbers given) | OK, new module (no numbers given) |
+| 5.4 | Current shown by the supply | Below 0.05 A | OK (no numbers given) | OK, new module (no numbers given) |
 
 Next, check that the module really understands the STM32 signals. Connect the 10 kOhm resistor between B+
 and M+. Measure the voltage between M+ and B-. Then move the resistor to M- and measure M- to B-.
@@ -204,21 +204,50 @@ Switch the motor supply off each time before you move the resistor.
 
 | No. | What | Limit | Right | Left |
 |---|---|---|---|---|
-| 5.5 | M+ after RESET (DISABLED) | More than 80 % of 5.3 | | |
-| 5.6 | M- after RESET (DISABLED) | More than 80 % of 5.3 | | |
-| 5.7 | M+ after the `stop` command (BRAKE) | Below 0.2 V | | |
-| 5.8 | M- after the `stop` command (BRAKE) | Below 0.2 V | | |
-| 5.9 | M+ after RESET again | More than 80 % of 5.3 | | |
+| 5.5 | M+ after RESET (DISABLED) | More than 80 % of 5.3 | OK (no numbers given) | OK, new module (no numbers given) |
+| 5.6 | M- after RESET (DISABLED) | More than 80 % of 5.3 | OK (no numbers given) | OK, new module (no numbers given) |
+| 5.7 | M+ after the `stop` command (BRAKE) | Below 0.2 V | OK (no numbers given) | OK, new module (no numbers given) |
+| 5.8 | M- after the `stop` command (BRAKE) | Below 0.2 V | OK (no numbers given) | OK, new module (no numbers given) |
+| 5.9 | M+ after RESET again | More than 80 % of 5.3 | OK (no numbers given) | OK, new module (no numbers given) |
 
 Why this works: in DISABLED the driver lets go of the motor pins, so the resistor pulls the pin up.
 In BRAKE the driver connects both motor pins to B-, so the voltage goes to almost 0.
+
+**Old left module (owner, 2026-12-25), removed after this test:**
+
+| No. | Value | Assessment |
+|---|---|---|
+| 5.3, 5.4 | Reported against the limits: about 12 V, below 0.05 A | Exact values not given |
+| 5.5 | 11.9 V | Good |
+| 5.7 | About 0 V | Good |
+| 5.9 | 11.9 V | Good |
+| 5.6 | **0.176 V** | **FAIL**, more than 9.6 V was expected |
+| 5.8 | 0 V | No proof while 5.6 is wrong |
+
+M+ works. M- does not: the check was repeated with the voltage at three points (resistor at B+: 12 V,
+resistor at M-: about 0 V, M- screw: about 0 V). So the resistor has 12 V, but M- is held near B-.
+- Estimate: 0.176 V with 10 kOhm to 12 V means a path of about 150 Ohm from M- to B-. This is a calculation,
+  not a measurement.
+- Possible causes, **not proven yet**: solder or flux near the M- terminal, a wire still connected to M-,
+  a wrong EN signal, or a damaged BTS7960 chip.
+- **Repair (owner, 2026-12-25):** the left module was replaced. The owner reports that all values now match the
+  table. The cause inside the old module was not found. Do not use the old module again.
+
+The left values in parts 1-4 were measured with the old module. So these points are repeated for the new one:
+
+| No. | What | Limit | New left module |
+|---|---|---|---|
+| 5.12 | Text on the logic chip, VCC pin used | HC244: VCC on 3V | 74HC244; VCC on 3V |
+| 5.13 | R_EN and L_EN to GND, all power off | 1-50 kOhm | 30 kOhm |
+| 5.14 | R_EN and L_EN while RESET is held | Below 0.3 V | 0.1 V |
+| 5.15 | After `stop`: R_EN and L_EN / RPWM and LPWM | 2.7-3.4 V / below 0.3 V | 2.9 V / 0.1 V |
 
 Last, check the power switch:
 
 | No. | What | Limit | Right | Left |
 |---|---|---|---|---|
-| 5.10 | Motor supply off: B+ to B- after 10 s | Below 1 V. If it is higher, write the time until it is below 1 V | | |
-| 5.11 | The Discovery board still runs then | LD4 still blinks | | |
+| 5.10 | Motor supply off: B+ to B- after 10 s | Below 1 V. If it is higher, write the time until it is below 1 V | OK (no numbers given) | OK, new module (no numbers given) |
+| 5.11 | The Discovery board still runs then | LD4 still blinks | OK (no numbers given) | OK, new module (no numbers given) |
 
 Switch everything off and do part 5 with the other module.
 
@@ -226,19 +255,19 @@ Switch everything off and do part 5 with the other module.
 
 | No. | What | Answer |
 |---|---|---|
-| 6.1 | The robot stands on blocks. Both tracks are in the air and turn freely by hand | |
-| 6.2 | Nothing loose is near the tracks: wires, clothes, tools | |
-| 6.3 | The switch of the motor supply is within reach of one hand | |
-| 6.4 | The other module can be left without motor supply (B+ disconnected) | |
-| 6.5 | Fuse in the motor supply wire: value, or "none" | |
+| 6.1 | The robot stands on blocks. Both tracks are in the air and turn freely by hand | Yes |
+| 6.2 | Nothing loose is near the tracks: wires, clothes, tools | Yes |
+| 6.3 | The switch of the motor supply is within reach of one hand | Yes |
+| 6.4 | The other module can be left without motor supply (B+ disconnected) | Yes |
+| 6.5 | Fuse in the motor supply wire: value, or "none" | None. The laboratory supply limits the current. Needed before battery use |
 
 ## Result
 
-- Date:
-- Multimeter:
-- Laboratory supply:
-- Voltage for the first run (from 5.1):
-- Decision: open
+- Date: 2026-12-24 and 2026-12-25
+- Multimeter and laboratory supply: types not recorded
+- Voltage for the first run: 12.0 V, not higher
+- Decision: ready for T045 with the G1 limits (1 A, 10-20 %, at most 2 s, one wheel)
+- Open for later: a fuse in the motor supply wire before the robot runs from a battery
 
 T044 is done only when every limit is met or the owner has accepted the difference in writing here.
 It does not prove braking, heat limits or full load. Those are T045-T048.

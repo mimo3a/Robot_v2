@@ -53,7 +53,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T041 | COMPLETE (owner decision 2026-12-24): limited G1 for the first motor runs approved | Rules in contracts/hardware.md, section G1: laboratory supply with current limit from 1 A, wheels in the air, one wheel, 10-20 % duty, at most 2 s, switch within reach. Document only: no motor was powered. Older dated notes (research, review, decision-proposal) still call G1 a proposal |
 | T042 | COMPLETE (2026-12-24): full build from zero and regeneration check | Host 196/196, Python 52/52; normal/G0/fi PASS without warnings; all modules linked, 144 USER CODE blocks and all ST files unchanged. No board run in this task. See section T042 |
 | T043 | COMPLETE (2026-12-24): all board measurements PASS; a firmware error (new frames refused as too old) was found, fixed and checked on the board; fixed data 7200 B, budget raised to 8 KiB by the owner | See section T043 |
-| T044–T049 | OPEN | No completion inferred |
+| T044 | COMPLETE (2026-12-25): electrical check before motor power, owner measurements | Good enough for the limited first runs (G1) only. Two faults found and repaired: flux between left LPWM and L_EN, bad left driver module (replaced). Driver and encoder logic supply moved from 5V to 3V. No motor was powered. No fuse yet. See measurements/t044-electrical-check.md |
+| T045–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 
