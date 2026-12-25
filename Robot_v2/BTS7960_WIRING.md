@@ -19,12 +19,15 @@ Words used here:
 | LPWM | PB1, TIM3_CH4 | PE11, TIM1_CH2 |
 | R_EN | PD0 | PD2 |
 | L_EN | PD1 | PD3 |
-| M+ / M- | Terminals of the right JGB37-520 | Terminals of the left JGB37-520 |
+| M+ | **Red** wire of the right motor | **White** wire of the left motor |
+| M- | **White** wire of the right motor | **Red** wire of the left motor |
 | B+ / B- | Separate motor supply; measure the real voltage | The same |
 | VCC | **3V** pin of the Discovery board, not 5V (see "Power and reset") | The same |
 | GND | Common signal ground of the STM32, the module and the supply | The same |
 
 The pins match the code and the CubeMX file. The owner reported that both motors turned in an early test.
+The motor wires differ on purpose: the motors are mounted as mirror images. With this wiring "forward" gave the
+right encoder direction on both wheels (T045, 2026-12-25).
 The names Forward and Reverse do not replace a check of the real direction. Do not swap the wheel sides
 or change the known calibration without a check.
 
