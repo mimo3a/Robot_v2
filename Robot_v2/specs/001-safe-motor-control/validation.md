@@ -54,7 +54,8 @@ are attributed separately. Current task checkbox state is authoritative.
 | T042 | COMPLETE (2026-12-24): full build from zero and regeneration check | Host 196/196, Python 52/52; normal/G0/fi PASS without warnings; all modules linked, 144 USER CODE blocks and all ST files unchanged. No board run in this task. See section T042 |
 | T043 | COMPLETE (2026-12-24): all board measurements PASS; a firmware error (new frames refused as too old) was found, fixed and checked on the board; fixed data 7200 B, budget raised to 8 KiB by the owner | See section T043 |
 | T044 | COMPLETE (2026-12-25): electrical check before motor power, owner measurements | Good enough for the limited first runs (G1) only. Two faults found and repaired: flux between left LPWM and L_EN, bad left driver module (replaced). Driver and encoder logic supply moved from 5V to 3V. No motor was powered. No fuse yet. See measurements/t044-electrical-check.md |
-| T045–T049 | OPEN | No completion inferred |
+| T045 | COMPLETE (2026-12-26): first motor runs, one wheel at a time, limited rules G1, seen by the owner | Both wheels: direction, stop, BRAKE and DISABLED good. Logic analyzer: 20 % for 1.0 s in each direction, forward and backward never High together, driver off during a change of direction. Highest supply reading: right 0.017 A, left 0.024 A (no trace of the motor current). Two wiring faults repaired: left motor wires, right PB1 wire. This is not the full acceptance (G2). See measurements/t045-first-run.md |
+| T046–T049 | OPEN | No completion inferred |
 
 ## T016 target evidence received 2026-11-02 — PARTIAL, NOT CLOSED
 

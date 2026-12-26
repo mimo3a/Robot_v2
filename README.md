@@ -8,9 +8,9 @@ A mobile robot on tracks with two control levels:
 
 ![Robot V2 prototype](docs/Oct%204,%202026,%2009_45_28%20PM.jpg)
 
-**Status on 2026-12-25 (tasks T001–T044 are done):** the firmware, the UART link, the telemetry and the
-emergency switch-off were checked on the board **without motor power**. The motors have not run with
-the new control system yet. The electrical checks are done. Next step: the first short motor runs (T045).
+**Status on 2026-12-26 (tasks T001–T045 are done):** the firmware, the UART link, the telemetry and the
+emergency switch-off were checked on the board **without motor power**. The first short motor runs are done:
+one wheel at a time, up to 20 % power, tracks in the air. Next step: repeat the measurements with running motors (T046).
 
 | Chassis | Top view |
 |---|---|
@@ -99,7 +99,8 @@ Measured on the board without motor power:
 | Gap between telemetry sets on the board (T043) | 100 ms | 200 ms |
 | Free stack of the tasks (T043) | 58 % or more | 25 % |
 
-Braking, heat, current and the behaviour of the motors under power are **not measured yet** (T044–T048).
+The first short runs (T045) showed that both wheels drive, stop and brake. Braking force, heat, motor current and
+work under load are **not measured yet** (T046–T048).
 
 ## Build and flash
 

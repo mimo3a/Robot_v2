@@ -1,9 +1,9 @@
 # T045 first motor runs (G1)
 
-Status (2026-12-25): **OPEN.** Right wheel: runs at 10, 15 and 20 % done, direction and stop are good.
-Backward is weaker at low power (probably friction). Left wheel: its motor
-wires were swapped, runs at 15 and 20 % give the right encoder direction. BRAKE and DISABLED checked by hand
-on both wheels. Still open: what the owner saw on the left wheel, and output traces with the logic analyzer.
+Status (2026-12-26): **DONE** for the limited first runs (G1). Both wheels drive forward and backward, stop at once,
+and stand still without a command. BRAKE and DISABLED were checked by hand. The output traces are good.
+Two wiring faults were found and repaired: swapped motor wires on the left, a broken PB1 wire on the right.
+Not repeated after the last repair: the encoder counts of the right wheel backward. Read them in T046.
 
 The electrical check [T044](t044-electrical-check.md) is done. The rules are G1 in the
 [hardware contract](../contracts/hardware.md). Only the person at the bench starts a run, and reads each
@@ -79,7 +79,21 @@ Note on the left wheel (2026-12-25): the encoder sign is right, because one turn
 So the motor wires are the wrong way round. The two motors are mounted as mirror images, so this is normal.
 Fix: red on M-, white on M+ for the **left** motor only. The code stays the same. The runs after the swap prove it.
 Forward and backward are almost equal at 15 % and 20 %. At 20 % forward both wheels are equal too: left 758, right 757.
-So the weak backward run belongs to the right wheel only, probably its motor, gearbox or track.
+So the weak backward run belongs to the right wheel only, and its cause was after the STM32 pins (see the repaired fault below).
+
+**Seen by the owner** on the left wheel (2026-12-26): forward is the right direction; after STOP it stopped at once;
+highest current on the supply 0.024 A; the wheel stood still with 12 V on and no command.
+
+## Repaired fault: right wheel did not drive backward (2026-12-26)
+
+- The owner saw that the right wheel did not drive backward.
+- The trace of the same day shows the right signals at the STM32 pins: PB1 has 20 % for 1 s, and both EN pins are High.
+  So the fault was after the STM32 pin.
+- Cause: no contact in the wire from PB1 to LPWM of the right module. It measured 160 kOhm, it must be about 0 Ohm.
+- Repair: the owner replaced the wire. Now it measures 0 Ohm and the right wheel drives backward.
+- The bad contact may also explain the weak backward runs of 2026-12-25 (see below). This is not proven, because
+  the counts were not read again after the repair. Compare them in T046: 15 % backward gave 279 counts in 1 s before,
+  the left wheel gives about 540.
 
 Notes on the right wheel (2026-12-25):
 - **Seen by the owner** (for the right wheel runs as a whole): the wheel stood still with 12 V on and no command;
@@ -121,7 +135,36 @@ Connect with all power off. Only the STM32 signal pins, never M+, M- or B+.
 
 2 MS/s, digital, glitch filter off. One recording of about 40 s per wheel, with that wheel powered:
 RESET, forward 20 % for 1 s, backward 20 % for 1 s, RESET.
-Files: `LogicAnaliz/T045 right.sal` and `LogicAnaliz/T045 left.sal`. Not recorded yet.
+Files: `LogicAnaliz/T045 right.sal` and `LogicAnaliz/T045 left.sal`. Recorded on 2026-12-26.
+
+### Results of the traces
+
+One sample is 0.5 us. "PWM" is the power signal, "EN" are the two enable pins of a driver module.
+
+| Check | Right wheel | Left wheel |
+|---|---|---|
+| Forward 20 % | PB0: 10000 pulses of 20 us, one every 100 us | PE9: 10000 pulses of 20 us, one every 100 us |
+| Backward 20 % | PB1: the same | PE11: the same |
+| Real power and time | 20 %, 1.0 s | 20 %, 1.0 s |
+| Forward and backward signal High together | never (0 us) | never (0 us) |
+| PWM of the other wheel during a run | Low | Low |
+| EN of the other wheel during a run | Low (module off) | Low (module off) |
+| Start of a run | PWM first, EN 3.5 to 4 us later | PWM first, EN 11 us later |
+| Stop | last pulse ends, EN goes Low 40 to 50 us later, EN High again after 20 us (BRAKE) | the same |
+| Start backward from BRAKE | EN Low for 35 us, then EN High with the new direction | the same |
+| RESET in BRAKE | all four EN pins go Low together and stay Low | the same |
+
+So the outputs do what the design says: the driver is off while the direction changes, and STOP is BRAKE
+(both PWM signals Low, EN High), not a drive in the other direction.
+
+Two notes:
+- During RESET, PB1 (right LPWM) reads High for 0.17 to 0.32 s, until the firmware starts. The pin is not driven at
+  that time, so its level is not defined. The EN pins are Low during all of this time, so the driver stays off.
+  This is why the 30 kOhm pull-downs on EN are needed.
+- The left recording ended after 40 s, before the last RESET. The RESET at its start shows the same thing.
+
+These traces show the signals of the STM32 only. They do not show the motor current. The only current value is the
+highest reading on the lab supply.
 
 ## Limits of this test
 

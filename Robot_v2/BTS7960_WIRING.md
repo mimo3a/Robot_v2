@@ -96,7 +96,7 @@ Measure it before every new setup. It must not be higher than 12 V.
   in the normal build.
 - `Motor_Stop()` and `LeftMotor_Stop()` run before the scheduler starts. They give DISABLED, not BRAKE.
 - A STOP command over the UART selects BRAKE. This was checked on the PC and on the board without motor
-  power (the board answered BRAKE; the pin levels were not measured in that test). **Real braking of a motor is not checked yet** (T045).
+  power (the board answered BRAKE; the pin levels were not measured in that test). In T045 the brake was checked by hand on both wheels: the track is harder to turn. The braking force is not measured.
 - The table is for the usual circuit with two BTS7960 chips. Check that your modules work like this
   before you use motor power.
 - After a fault `Error_Handler()` sets PD0–PD3 Low. The PWM timers may keep running, but the drivers are off.
