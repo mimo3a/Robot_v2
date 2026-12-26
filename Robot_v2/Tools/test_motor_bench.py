@@ -347,8 +347,8 @@ class LinkCheck(unittest.TestCase):
 # T039: passive status and telemetry display
 # ---------------------------------------------------------------------------
 
-def state_line(snap, state="READY_DISABLED", boot=BOOT):
-    return f"V1 STATE {boot} {snap} 0 {state} NONE 0 0 DISABLED DISABLED 0 4294967295"
+def state_line(snap, state="READY_DISABLED", boot=BOOT, reason="NONE"):
+    return f"V1 STATE {boot} {snap} 0 {state} {reason} 0 0 DISABLED DISABLED 0 4294967295"
 
 
 def enc_line(snap, side, raw=0, delta=0, position=0, age=0, capture=1, continuity=1,
@@ -717,6 +717,120 @@ class LoadCheck(unittest.TestCase):
         self.assertEqual(motor_bench.main(["--port", "COM_NOT_USED", "load-check"]), 2)
 
 
+class MotorBoard(LoadBoard):
+    """LoadBoard with a motor: a driven wheel changes its raw counter.
+
+    Broken boards for the tests:
+      rolls_on=True         the wheel keeps turning after STOP;
+      noisy_other=True      the counter of the resting wheel moves too;
+      off_reason=...        another reason for the end of DRIVE.
+    """
+
+    def __init__(self, clock, rolls_on=False, noisy_other=False, off_reason="TIMEOUT",
+                 **broken):
+        super().__init__(clock, **broken)
+        self.rolls_on = rolls_on
+        self.noisy_other = noisy_other
+        self.off_reason = off_reason
+        self.raw = {"L": 0, "R": 0}
+        self.speed = {"L": 0, "R": 0}
+
+    def _answer(self, fields):
+        if fields[1] == "MOVE":
+            self.speed = {"L": int(fields[5]), "R": int(fields[6])}
+        super()._answer(fields)
+
+    def read(self, size):
+        self._lease_check()
+        if self.clock.now >= self.next_set:
+            self.next_set += 0.1
+            self.snap += 1
+            if self.driving or self.rolls_on:
+                self.raw["L"] += self.speed["L"]
+                self.raw["R"] = (self.raw["R"] - self.speed["R"]) % 65536
+            if self.driving and self.noisy_other:
+                self.raw["L"] += 3
+            state = "LINK_DISABLED"   # what the firmware reports when the lease ended
+            reason = self.off_reason
+            if self.driving:
+                state = "DRIVE"
+                reason = "NONE"
+            self._reply(state_line(self.snap, state=state, reason=reason))
+            self._reply(enc_line(self.snap, "L", raw=self.raw["L"]))
+            self._reply(enc_line(self.snap, "R", raw=self.raw["R"]))
+        return FakeBoard.read(self, size)
+
+
+class OneWheelRuns(unittest.TestCase):
+    """T046: load-move and lease-move."""
+
+    def load_move(self, **broken):
+        fake_clock = FakeClock()
+        self.board = MotorBoard(fake_clock, **broken)
+        return motor_bench.run_load_move(timed_link(self.board, fake_clock), 0, 20, 1000)
+
+    def lease_move(self, **broken):
+        fake_clock = FakeClock()
+        self.board = MotorBoard(fake_clock, **broken)
+        return motor_bench.run_lease_move(timed_link(self.board, fake_clock), 0, 20)
+
+    def test_good_load_move_passes_and_ends_with_stop(self):
+        self.assertTrue(self.load_move())
+        self.assertEqual(self.board.names().count("STOP"), 1)
+        speeds = {(f[5], f[6]) for f in self.board.written if f[1] == "MOVE"}
+        self.assertEqual(speeds, {("0", "20")})
+
+    def test_wheel_that_rolls_on_after_stop_fails(self):
+        self.assertFalse(self.load_move(rolls_on=True))
+
+    def test_counts_on_the_resting_wheel_fail(self):
+        self.assertFalse(self.load_move(noisy_other=True))
+
+    def test_lost_hello_fails(self):
+        self.assertFalse(self.load_move(lose_hello=20))
+
+    def test_without_acks_it_gives_up_and_sends_stop(self):
+        fake_clock = FakeClock()
+        board = MotorBoard(fake_clock)
+        normal_answer = board._answer
+
+        def no_move_ack(fields):
+            if fields[1] != "MOVE":
+                normal_answer(fields)
+
+        board._answer = no_move_ack
+        self.assertFalse(motor_bench.run_load_move(timed_link(board, fake_clock), 0, 20, 2000))
+        self.assertEqual(board.names().count("MOVE"), motor_bench.MAX_MISSED_ACKS)
+        self.assertEqual(board.names().count("STOP"), 1)
+
+    def test_board_that_ends_the_lease_passes_without_stop(self):
+        self.assertTrue(self.lease_move())
+        self.assertEqual(self.board.names().count("MOVE"), 1)
+        self.assertEqual(self.board.names().count("STOP"), 0)
+
+    def test_motor_off_for_another_reason_fails(self):
+        self.assertFalse(self.lease_move(off_reason="LINK_LOSS"))
+
+    def test_board_that_keeps_driving_fails_and_gets_stop(self):
+        self.assertFalse(self.lease_move(keeps_driving=True))
+        self.assertEqual(self.board.names().count("STOP"), 1)
+
+    def test_limits_have_no_way_around(self):
+        problem = motor_bench.check_one_wheel_run
+        self.assertIsNone(problem(20, 0, 2000))
+        self.assertIsNone(problem(0, -20, 1))
+        self.assertIsNotNone(problem(21, 0, 1000))
+        self.assertIsNotNone(problem(0, -21, 1000))
+        self.assertIsNotNone(problem(10, 0, 2001))
+        self.assertIsNotNone(problem(10, 10, 1000))
+        self.assertIsNotNone(problem(0, 0, 1000))
+        self.assertEqual(motor_bench.main(
+            ["--port", "NO_PORT", "load-move", "--left", "20", "--right", "20",
+             "--duration-ms", "1000"]), 2)
+        self.assertEqual(motor_bench.main(
+            ["--port", "NO_PORT", "lease-move", "--left", "0", "--right", "21"]), 2)
+
+
 @unittest.skipUnless(SIM and os.path.isfile(SIM), "set ROBOT_LINK_SIM to the link_sim program")
 class AgainstFirmwareCode(unittest.TestCase):
 
@@ -784,6 +898,20 @@ class AgainstFirmwareCode(unittest.TestCase):
         for side in ("L", "R"):
             self.assertEqual(motor_bench.wheel_quality(last[side]), "NO_SAMPLE")
             self.assertIn("movement unknown", motor_bench.describe_wheel(last[side]))
+
+    def test_end_of_lease_has_the_state_that_lease_move_expects(self):
+        monitor = motor_bench.TelemetryMonitor(self.link.clock())
+        self.link.telemetry_monitor = monitor
+        self.link.open_session()
+        self.assertEqual(self.link.move(0, 20), "DRIVE")
+
+        # Simulator time moves only 10 ms per line. These 70 broken lines
+        # move it by 700 ms, longer than the 500 ms lease and one telemetry set.
+        for _ in range(70):
+            self.link.send_raw(b"x\n")
+        self.link.wait_for(lambda fields: False, 0.5)
+        self.assertEqual(monitor.last_state, motor_bench.LEASE_END_STATE)
+        self.assertEqual(monitor.last_reason, motor_bench.LEASE_END_REASON)
 
     def test_move_then_stop(self):
         self.link.open_session()

@@ -3,7 +3,7 @@
 Status (2026-12-26): **DONE** for the limited first runs (G1). Both wheels drive forward and backward, stop at once,
 and stand still without a command. BRAKE and DISABLED were checked by hand. The output traces are good.
 Two wiring faults were found and repaired: swapped motor wires on the left, a broken PB1 wire on the right.
-Not repeated after the last repair: the encoder counts of the right wheel backward. Read them in T046.
+After the last repair the right wheel drives backward as strongly as forward (counts in [T046](t046-powered-measure.md)).
 
 The electrical check [T044](t044-electrical-check.md) is done. The rules are G1 in the
 [hardware contract](../contracts/hardware.md). Only the person at the bench starts a run, and reads each
@@ -91,9 +91,8 @@ highest current on the supply 0.024 A; the wheel stood still with 12 V on and no
   So the fault was after the STM32 pin.
 - Cause: no contact in the wire from PB1 to LPWM of the right module. It measured 160 kOhm, it must be about 0 Ohm.
 - Repair: the owner replaced the wire. Now it measures 0 Ohm and the right wheel drives backward.
-- The bad contact may also explain the weak backward runs of 2026-12-25 (see below). This is not proven, because
-  the counts were not read again after the repair. Compare them in T046: 15 % backward gave 279 counts in 1 s before,
-  the left wheel gives about 540.
+- The bad contact also explains the weak backward runs of 2026-12-25 (see below). Checked in T046 after the repair:
+  15 % backward gives 579 counts in 1 s, before it was 279. So the idea of friction below was wrong.
 
 Notes on the right wheel (2026-12-25):
 - **Seen by the owner** (for the right wheel runs as a whole): the wheel stood still with 12 V on and no command;

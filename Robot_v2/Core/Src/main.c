@@ -77,11 +77,14 @@ typedef struct
  *   forward turn; switched on for the telemetry check in T040 (owner decision 2026-12-17).
  *   Right (TIM4, PB6/PB7): checked in T010, about -1320 counts per forward turn.
  * RATE_VERIFIED: the highest encoder speed was proven to stay inside the counting limit.
- *   Without it delta and position are never valid. Proof comes with motor power (T046). */
+ *   Without it delta and position are never valid.
+ *   Both wheels: measured in T046 with running motors at 20 % power, about 810 counts per
+ *   second and no false counts. Full power is estimated at about 4400, the limit is 100000.
+ *   Switched on by owner decision 2026-12-26. */
 #define LEFT_ENCODER_HARDWARE_VERIFIED true
 #define RIGHT_ENCODER_HARDWARE_VERIFIED true
-#define LEFT_ENCODER_RATE_VERIFIED false
-#define RIGHT_ENCODER_RATE_VERIFIED false
+#define LEFT_ENCODER_RATE_VERIFIED true
+#define RIGHT_ENCODER_RATE_VERIFIED true
 
 /* USER CODE END PD */
 

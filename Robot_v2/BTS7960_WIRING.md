@@ -59,7 +59,8 @@ TIM6 is the HAL time base. Do not use it for anything else.
 
 - The checks were done without motor power: both directions, and both encoders at the same time.
 - The numbers are approximate. Do not use the value of one wheel for the other.
-- The highest encoder speed is not checked yet (T046).
+- Encoder speed: measured at 20 % power (about 810 counts per second). At full power about 4400 are expected,
+  the firmware limit is 100000 (T046).
 - PA15 and PB3 are also JTAG/SWO pins. Here TIM2 uses them, so debug over SWD (PA13/PA14).
 - Before you connect an encoder, check its supply voltage and its output type, and if it needs pull-up
   resistors or a level shifter. Do not put an unknown voltage on an STM32 pin.

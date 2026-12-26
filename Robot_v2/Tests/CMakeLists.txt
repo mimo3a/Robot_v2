@@ -280,4 +280,10 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(bench_tool_tests PROPERTIES
         LABELS "bench_tool"
         ENVIRONMENT "ROBOT_LINK_SIM=$<TARGET_FILE:link_sim>")
+
+    # Reading the results of the Measure image (T046).
+    add_test(NAME read_load_measure_tests
+             COMMAND "${Python3_EXECUTABLE}" -I
+                     "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/test_read_load_measure.py")
+    set_tests_properties(read_load_measure_tests PROPERTIES LABELS "bench_tool")
 endif()

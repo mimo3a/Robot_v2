@@ -29,6 +29,11 @@ Commands:
              peer. It checks that every command gets its ACK in time and
              that the telemetry keeps coming. Ends with STOP, then one
              more HELLO shows if any HELLO was lost.
+  load-move  The same heavy UART traffic while ONE wheel really drives (T046).
+             Same limits as move. Then STOP, and a check that the wheel stands
+             still and that the other wheel's counter did not move.
+  lease-move One MOVE for one wheel, then silence (T046). The board itself must
+             switch the motor off after 500 ms. No STOP is sent when it did.
 
 Examples (COM7 is an example; use your adapter's port):
   python Robot_v2/Tools/motor_bench.py --port COM7 status
@@ -579,6 +584,8 @@ class TelemetryMonitor:
         self.unavailable_count = 0    # how often the status became unavailable
         self.longest_gap_s = 0.0      # longest time without a complete set
         self.raw_changes = [RawChange("L"), RawChange("R")]  # raw counter sums per wheel
+        self.last_state = None        # name of the state in the last complete set
+        self.last_reason = None       # and its reason
 
     def add(self, fields, now):
         """Take one STATE/ENC line. Returns the complete set when this line
@@ -621,6 +628,8 @@ class TelemetryMonitor:
         self._set_complete(key, now)
         self.raw_changes[0].add(telemetry_set["L"])
         self.raw_changes[1].add(telemetry_set["R"])
+        self.last_state = telemetry_set["state"]["state"]
+        self.last_reason = telemetry_set["state"]["reason"]
         return telemetry_set
 
     def _set_complete(self, key, now):
@@ -678,6 +687,7 @@ class RawChange:
         self.side = side
         self.previous_raw = None   # raw value of the last set with a valid capture
         self.total = 0             # signed counts since the first valid set
+        self.largest_step = 0      # most counts between two sets, without sign
         self.valid_sets = 0
         self.interrupted = False
 
@@ -689,7 +699,9 @@ class RawChange:
         self.valid_sets += 1
         raw = encoder["raw"]
         if self.previous_raw is not None:
-            self.total += signed_raw_step(self.previous_raw, raw, RAW_COUNTER_BITS[self.side])
+            step = signed_raw_step(self.previous_raw, raw, RAW_COUNTER_BITS[self.side])
+            self.total += step
+            self.largest_step = max(self.largest_step, abs(step))
         self.previous_raw = raw
 
     def text(self):
@@ -1272,6 +1284,170 @@ def run_load_check(link, steps=LOAD_STEPS):
 
 
 # ---------------------------------------------------------------------------
+# T046: one wheel really drives (rules G1, contracts/hardware.md)
+# ---------------------------------------------------------------------------
+
+STAND_STILL_WAIT_S = 0.6      # after STOP: time for the wheel to come to rest
+OTHER_WHEEL_MAX_COUNTS = 1    # a resting encoder may flip by one count at an edge
+# The lease is 500 ms. Telemetry comes every 100 ms and the PC adds some delay,
+# so the PC sees the end of the lease a little later.
+LEASE_SEEN_MIN_S = 0.450
+LEASE_SEEN_MAX_S = 0.750
+LEASE_GIVE_UP_S = 1.0
+# data-model.md: when the lease ends, DRIVE becomes LINK_DISABLED (motors off).
+LEASE_END_STATE = "LINK_DISABLED"
+LEASE_END_REASON = "TIMEOUT"
+
+
+def drive_with_load(link, left, right, duration_ms):
+    """MOVE and 15 HELLO frames every 100 ms. Returns the ACK times in ms;
+    None for a MOVE without an ACK. Gives up after 3 MOVE frames in a row
+    without ACK, like move."""
+    visitor_id = secrets.token_hex(16).upper()  # the second peer; it never opens a session
+    ack_times_ms = []
+    missed_in_a_row = 0
+    end = link.clock() + duration_ms / 1000.0
+    while link.clock() < end:
+        started = link.clock()
+        sequence = link._take_sequence()
+        link.send(f"V1 MOVE {link.boot_id} {link.session} {sequence} {left} {right}")
+        for _ in range(LOAD_HELLO_PER_STEP):
+            link.send(f"V1 HELLO {visitor_id}")
+
+        state = link._wait_for_ack(sequence, ACK_TIMEOUT_S)
+        if state == "DRIVE":
+            ack_times_ms.append((link.clock() - started) * 1000.0)
+            missed_in_a_row = 0
+        else:
+            link.log(f"  MOVE {sequence}: expected DRIVE, got {state}")
+            ack_times_ms.append(None)
+            missed_in_a_row += 1
+            if missed_in_a_row >= MAX_MISSED_ACKS:
+                link.log(f"{MAX_MISSED_ACKS} MOVE frames in a row without ACK: giving up.")
+                break
+
+        # Read everything else until the next step starts.
+        rest_s = min(started + MOVE_PERIOD_S, end) - link.clock()
+        if rest_s > 0.0:
+            link.wait_for(lambda fields: False, rest_s)
+        link.telemetry_monitor.check_time(link.clock())
+    return ack_times_ms
+
+
+def run_load_move(link, left, right, duration_ms):
+    """One wheel drives under heavy UART traffic, then STOP. True when all is good."""
+    results = []
+
+    def check(name, passed):
+        results.append(passed)
+        mark = "PASS" if passed else "FAIL"
+        link.log(f"  {mark}  {name}")
+
+    link.open_session()
+    link.log(f"Session {link.session} open. Driving left {left} %, right {right} % "
+             f"for {duration_ms} ms with heavy UART traffic.")
+    monitor = TelemetryMonitor(link.clock())
+    link.telemetry_monitor = monitor
+    link.count_offers = True
+    try:
+        ack_times_ms = drive_with_load(link, left, right, duration_ms)
+    finally:
+        stop_started = link.clock()
+        stop_ok = send_final_stop(link)
+        stop_ms = (link.clock() - stop_started) * 1000.0
+
+    # Give the wheel time to come to rest. After that nothing may move.
+    link.wait_for(lambda fields: False, STAND_STILL_WAIT_S)
+    totals_at_rest = [change.total for change in monitor.raw_changes]
+    taken_hellos = count_taken_hellos(link)
+    totals_at_end = [change.total for change in monitor.raw_changes]
+
+    if left != 0:
+        driven, other = monitor.raw_changes
+    else:
+        other, driven = monitor.raw_changes
+
+    good_times = [time_ms for time_ms in ack_times_ms if time_ms is not None]
+    if good_times:
+        link.log(f"  slowest MOVE ACK: {max(good_times):.1f} ms, STOP ACK: {stop_ms:.1f} ms")
+    for change in monitor.raw_changes:
+        link.log("  " + change.text())
+    link.log(f"  fastest part: {driven.largest_step} counts between two telemetry sets "
+             "(about 100 ms)")
+    sent_hellos = len(ack_times_ms) * LOAD_HELLO_PER_STEP
+    link.log(f"  HELLO frames: sent {sent_hellos}, taken by the board {taken_hellos}")
+    link.log(f"  telemetry: {monitor.complete_sets} complete sets, longest gap "
+             f"{monitor.longest_gap_s * 1000.0:.0f} ms, missing {monitor.missing_ids}, "
+             f"incomplete {monitor.incomplete_sets}")
+
+    check(f"all {len(ack_times_ms)} MOVE got ACK DRIVE within {ACK_TIMEOUT_S * 1000:.0f} ms",
+          len(good_times) == len(ack_times_ms) and len(good_times) > 0)
+    check(f"STOP got its ACK within {ACK_TIMEOUT_S * 1000:.0f} ms",
+          stop_ok and stop_ms <= ACK_TIMEOUT_S * 1000.0)
+    check("the driven wheel moved", driven.total != 0)
+    check("the wheel stands still after STOP", totals_at_rest == totals_at_end)
+    check("the counter of the other wheel did not move",
+          other.valid_sets > 1 and other.largest_step <= OTHER_WHEEL_MAX_COUNTS
+          and abs(other.total) <= OTHER_WHEEL_MAX_COUNTS)
+    check("telemetry never missing for more than 200 ms, no set lost, no restart",
+          monitor.complete_sets > 0 and monitor.unavailable_count == 0
+          and monitor.longest_gap_s <= STATUS_UNAVAILABLE_S
+          and monitor.missing_ids == 0 and monitor.incomplete_sets == 0
+          and monitor.boot_changes == 0)
+    check("no broken line received", link.bad_frames == 0 and monitor.bad_lines == 0)
+    check("no HELLO lost on the way to the board", taken_hellos == sent_hellos)
+
+    link.log(f"Load move: {results.count(True)} of {len(results)} passed.")
+    return all(results)
+
+
+def run_lease_move(link, left, right):
+    """One MOVE, then silence. The board must end DRIVE by itself after 500 ms.
+    Returns True when it did so in time."""
+    link.open_session()
+    monitor = TelemetryMonitor(link.clock())
+    link.telemetry_monitor = monitor
+    link.log(f"Session {link.session} open. One MOVE left {left} %, right {right} %, "
+             "then silence.")
+
+    drive_seen = False
+    ended_after_s = None
+    started = link.clock()
+    try:
+        accepted = link.move(left, right) == "DRIVE"
+        while link.clock() - started < LEASE_GIVE_UP_S:
+            link.wait_for(lambda fields: False, 0.005)
+            if monitor.last_state == "DRIVE":
+                drive_seen = True
+            elif drive_seen:
+                ended_after_s = link.clock() - started
+                break
+    finally:
+        # The board did not switch off by itself: do it now.
+        if ended_after_s is None:
+            send_final_stop(link)
+
+    if not accepted or not drive_seen:
+        link.log("  FAIL  the board did not report DRIVE")
+        return False
+    if ended_after_s is None:
+        link.log(f"  FAIL  still DRIVE after {LEASE_GIVE_UP_S * 1000:.0f} ms. STOP was sent.")
+        return False
+
+    link.log(f"  DRIVE ended after {ended_after_s * 1000.0:.0f} ms, seen on the PC. "
+             f"State now: {monitor.last_state}, reason {monitor.last_reason}")
+    passed = (monitor.last_state == LEASE_END_STATE
+              and monitor.last_reason == LEASE_END_REASON
+              and LEASE_SEEN_MIN_S <= ended_after_s <= LEASE_SEEN_MAX_S)
+    if passed:
+        link.log("  PASS  the board switched the motor off by itself")
+    else:
+        link.log(f"  FAIL  expected {LEASE_END_STATE} ({LEASE_END_REASON}) after {LEASE_SEEN_MIN_S * 1000:.0f} to "
+                 f"{LEASE_SEEN_MAX_S * 1000:.0f} ms")
+    return passed
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
@@ -1315,6 +1491,17 @@ def build_parser():
     load_check.add_argument("--no-motor-power", action="store_true",
                             help="confirm that the motor power is removed")
 
+    load_move = commands.add_parser("load-move",
+                                     help="T046: one wheel drives under heavy UART traffic")
+    load_move.add_argument("--left", type=int, required=True, help="percent")
+    load_move.add_argument("--right", type=int, required=True, help="percent")
+    load_move.add_argument("--duration-ms", type=int, required=True)
+
+    lease_move = commands.add_parser("lease-move",
+                                      help="T046: one MOVE, then the board must switch off itself")
+    lease_move.add_argument("--left", type=int, required=True, help="percent")
+    lease_move.add_argument("--right", type=int, required=True, help="percent")
+
     self_test = commands.add_parser("self-test", help="protocol checks, motor power removed")
     self_test.add_argument("--no-motor-power", action="store_true",
                            help="confirm that the motor power is removed")
@@ -1334,6 +1521,18 @@ def check_g1_limits(args):
     return None
 
 
+def check_one_wheel_run(left, right, duration_ms):
+    """load-move and lease-move: the G1 limits without any way around them,
+    and only one wheel. Returns the problem as text, or None."""
+    if abs(left) > G1_MAX_PERCENT or abs(right) > G1_MAX_PERCENT:
+        return f"G1 allows at most {G1_MAX_PERCENT} percent. Nothing was sent."
+    if duration_ms < 1 or duration_ms > G1_MAX_DURATION_MS:
+        return f"--duration-ms must be 1..{G1_MAX_DURATION_MS}. Nothing was sent."
+    if (left != 0) == (right != 0):
+        return "exactly one wheel must have a value, the other one must be 0. Nothing was sent."
+    return None
+
+
 def check_arguments(args):
     """Returns an error text, or None when the arguments are fine.
     Runs before the port is opened, so wrong input never reaches the board."""
@@ -1345,6 +1544,10 @@ def check_arguments(args):
         if args.duration_ms < 1 or args.duration_ms > MAX_DURATION_MS:
             return f"--duration-ms must be 1..{MAX_DURATION_MS}"
         return check_g1_limits(args)
+    if args.command == "load-move":
+        return check_one_wheel_run(args.left, args.right, args.duration_ms)
+    if args.command == "lease-move":
+        return check_one_wheel_run(args.left, args.right, 500)
     if args.command == "status":
         if args.listen_ms < 0 or args.listen_ms > MAX_OBSERVE_MS:
             return f"--listen-ms must be 0..{MAX_OBSERVE_MS}"
@@ -1377,6 +1580,14 @@ def run_command(link, args):
         return 1
     if args.command == "load-check":
         if run_load_check(link):
+            return 0
+        return 1
+    if args.command == "load-move":
+        if run_load_move(link, args.left, args.right, args.duration_ms):
+            return 0
+        return 1
+    if args.command == "lease-move":
+        if run_lease_move(link, args.left, args.right):
             return 0
         return 1
     if run_self_test(link):

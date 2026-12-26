@@ -101,8 +101,8 @@ depend on a complex program on the Pi.
 
 1. Finish feature 001 (safe motor control):
    - T001–T043: firmware, link, encoders, telemetry and checks without motor power. **Done.**
-   - T044–T045: electrical checks and first short motor runs. **Done.**
-   - T046–T049: measurements with running motors and the final tasks. Open.
+   - T044–T046: electrical checks, first short motor runs and measurements with one running motor. **Done.**
+   - T047–T049: full acceptance with both motors, heat check and final documents. Open.
 2. Raspberry Pi 5: install Ubuntu 24.04 and ROS 2 Jazzy, connect the UART and check the link with the
    bench tool from the PC.
 3. Wheel speed controller and odometry (a new feature with its own specification).

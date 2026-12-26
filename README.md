@@ -8,9 +8,10 @@ A mobile robot on tracks with two control levels:
 
 ![Robot V2 prototype](docs/Oct%204,%202026,%2009_45_28%20PM.jpg)
 
-**Status on 2026-12-26 (tasks T001–T045 are done):** the firmware, the UART link, the telemetry and the
+**Status on 2026-12-26 (tasks T001–T046 are done):** the firmware, the UART link, the telemetry and the
 emergency switch-off were checked on the board **without motor power**. The first short motor runs are done:
-one wheel at a time, up to 20 % power, tracks in the air. Next step: repeat the measurements with running motors (T046).
+one wheel at a time, up to 20 % power, tracks in the air. Time, memory and the UART link were measured while a motor
+ran. Next step: the full acceptance with both motors (T047).
 
 | Chassis | Top view |
 |---|---|
@@ -50,8 +51,8 @@ EN means driver enable pin. PWM means pulse-width modulation (it sets the motor 
   signal levels of the modules and encoders, external pull-down resistors on EN, common ground,
   and a separate way to cut the motor power.
 - PA15 and PB3 are used by the left encoder, not by JTAG/SWO. Debugging over SWD (PA13/PA14) still works.
-- Each encoder has its own scale. The highest encoder speed is not checked yet (T046), so the
-  firmware marks position and delta as not valid.
+- Each encoder has its own scale. The encoder speed was measured at 20 % power (T046).
+  Position and delta are now switched on for both wheels and checked on the board.
 
 ## What the firmware does now
 
@@ -100,7 +101,7 @@ Measured on the board without motor power:
 | Free stack of the tasks (T043) | 58 % or more | 25 % |
 
 The first short runs (T045) showed that both wheels drive, stop and brake. Braking force, heat, motor current and
-work under load are **not measured yet** (T046–T048).
+work under load are **not measured yet** (T047–T048).
 
 ## Build and flash
 

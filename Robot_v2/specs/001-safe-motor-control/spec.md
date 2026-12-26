@@ -274,6 +274,6 @@ No claim is made that command expiry works when its control task does not execut
 
 Both encoders and verified sampling bounds remain required for full powered system acceptance
 G2. G0 manual encoder/output checks need neither a completed UART protocol nor RNG. The
-limited G1 (rules in contracts/hardware.md, section G1) is only for the first motor runs in T045:
+limited G1 (rules in contracts/hardware.md, section G1) is only for the first motor runs in T045 and the measurements in T046:
 one wheel in the air, laboratory supply with current limit, at most 20 % duty and 2 s per run.
 It needs the checks of T044 first, is distinct from acceptance and closes no full-system criterion.
