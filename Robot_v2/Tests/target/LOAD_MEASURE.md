@@ -4,6 +4,11 @@ Measures time and memory of the real firmware on the board.
 **Motor power must be physically disconnected.** The traffic below switches the EN (driver
 enable) and PWM (pulse-width modulation) pins on.
 
+The only exception is T046, with its own rules and commands: see
+[t046-powered-measure.md](../../specs/001-safe-motor-control/measurements/t046-powered-measure.md).
+There the results are read without a debug session:
+`python Tools/read_load_measure.py --motor-power-off`.
+
 The control code is the same as in the normal image. The test image only adds counters around
 one 10 ms cycle and a memory check once per second. The memory check is not part of the
 measured work time.

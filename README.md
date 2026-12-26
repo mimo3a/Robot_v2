@@ -8,9 +8,10 @@ A mobile robot on tracks with two control levels:
 
 ![Robot V2 prototype](docs/Oct%204,%202026,%2009_45_28%20PM.jpg)
 
-**Status on 2026-12-24 (tasks T001–T043 are done):** the firmware, the UART link, the telemetry and the
-emergency switch-off were checked on the board **without motor power**. The motors have not run with
-the new control system yet. Next step: electrical checks before the first motor run (T044).
+**Status on 2026-12-26 (tasks T001–T046 are done):** the firmware, the UART link, the telemetry and the
+emergency switch-off were checked on the board **without motor power**. The first short motor runs are done:
+one wheel at a time, up to 20 % power, tracks in the air. Time, memory and the UART link were measured while a motor
+ran. Next step: the full acceptance with both motors (T047).
 
 | Chassis | Top view |
 |---|---|
@@ -43,15 +44,15 @@ EN means driver enable pin. PWM means pulse-width modulation (it sets the motor 
 | Left encoder | A/C1 PA15 TIM2_CH1; B/C2 PB3 TIM2_CH2 | Checked by turning the wheel by hand (T010, T040); about 1322 counts per turn of the output shaft |
 | Motor PWM | TIM1 and TIM3, 10 kHz each | Calculated from the settings |
 | HAL time base | TIM6 | Do not change |
-| Motor power | Separate supply | The real voltage is not measured yet; 12 V was only discussed |
+| Motor power | Separate supply, 12 V motors | The motor type is from the order; the supply was about 12 V in T044 |
 
 - Every EN pin has its own STM32 pin. Do not use the old EN jumpers and do not tie EN to power.
 - Before any run with motor power, check these points with the [wiring guide](Robot_v2/BTS7960_WIRING.md):
   signal levels of the modules and encoders, external pull-down resistors on EN, common ground,
   and a separate way to cut the motor power.
 - PA15 and PB3 are used by the left encoder, not by JTAG/SWO. Debugging over SWD (PA13/PA14) still works.
-- Each encoder has its own scale. The highest encoder speed is not checked yet (T046), so the
-  firmware marks position and delta as not valid.
+- Each encoder has its own scale. The encoder speed was measured at 20 % power (T046).
+  Position and delta are now switched on for both wheels and checked on the board.
 
 ## What the firmware does now
 
@@ -99,7 +100,8 @@ Measured on the board without motor power:
 | Gap between telemetry sets on the board (T043) | 100 ms | 200 ms |
 | Free stack of the tasks (T043) | 58 % or more | 25 % |
 
-Braking, heat, current and the behaviour of the motors under power are **not measured yet** (T044–T048).
+The first short runs (T045) showed that both wheels drive, stop and brake. Braking force, heat, motor current and
+work under load are **not measured yet** (T047–T048).
 
 ## Build and flash
 

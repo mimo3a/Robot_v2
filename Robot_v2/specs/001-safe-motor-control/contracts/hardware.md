@@ -153,8 +153,8 @@ Encoder-dependent modes must never rely on unverified/invalid feedback.
 
 ### G1: first motor runs (D-GATE, approved by the owner 2026-12-24)
 
-G1 is used only for the first runs in T045. It allows no run by itself: the checks before
-power (T044) must be done and recorded first.
+G1 is used only for the first runs in T045 and the measurements in T046. It allows no run by
+itself: the checks before power (T044) must be done and recorded first.
 
 | Item | Rule |
 |------|------|
@@ -165,16 +165,28 @@ power (T044) must be done and recorded first.
 | Duty | Start at 10 %, never above 20 % |
 | Time | At most 2 s of driving per run |
 | Power switch | A switch for the motor supply is within reach. One hand stays at it during each run |
-| Firmware | Normal image, preset Debug. Not Release, G0 or FaultInject |
+| Firmware | Normal image, preset Debug. **For T046 only** also the Measure image (owner decision 2026-12-26, see below). Never Release, G0 or FaultInject |
 | Debugger | No debug session: a halted program can leave PWM on, and the debugger also stops the watchdog |
 | Encoders | Only observed. No mode may depend on them |
+
+**Measure image in T046 (approved by the owner 2026-12-26).** All other rules of the table stay
+the same. Reason: T046 must measure time, memory and UART losses while a motor runs. Checked
+before the approval was used: the compiled code of the control, hardware output, encoder,
+session, parser and telemetry files is the same in both images. Only robot_link_service.c and
+main.c differ, by calls that count time, bytes and lines. The memory check runs after the
+watchdog refresh, so a hang there is still caught by the watchdog.
+Flash the image and read its results only with the motor supply switched off. Read them with
+Tools/read_load_measure.py, which does not stop the program. After T046 flash the normal image.
+load-check, link-check and self-test still need the motor supply off. With power use only
+load-move, lease-move, move, stop and status.
 
 The values 1 A, 10-20 % and 2 s are careful starting values, not measured limits. If the motor
 does not start, raise only one value at a time, in small steps, and write down the result
 before the next step. More than 20 % or more than 2 s needs a new owner decision here.
+load-move and lease-move refuse more than 20 %, more than 2000 ms or two wheels, without exception.
 motor_bench.py move refuses more than 20 % or 2000 ms. The flag --above-g1-limits switches this
 check off and needs a new owner decision first. The firmware itself does not enforce the G1
-limits, and the tool does not check that only one wheel is used. The person at the bench must
+limits, and move does not check that only one wheel is used. The person at the bench must
 still read each command before it is sent.
 
 Switch the motor supply off at once when: the wheel turns before a command, turns the wrong way

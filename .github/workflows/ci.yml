@@ -82,7 +82,9 @@ jobs:
         working-directory: Robot_v2/Tools
         env:
           ROBOT_LINK_SIM: ${{ github.workspace }}/Robot_v2/Tests/build/link_sim
-        run: python3 test_motor_bench.py
+        run: |
+          python3 test_motor_bench.py
+          python3 test_read_load_measure.py
 
   # The only check to mark as required in the branch rules.
   ci:

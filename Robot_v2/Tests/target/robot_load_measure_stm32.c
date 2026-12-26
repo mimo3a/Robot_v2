@@ -4,7 +4,16 @@
 #include "main.h"
 #include "robot_link_stm32.h"
 
+#include <stddef.h>
 #include <string.h>
+
+/* Tools/read_load_measure.py reads this record from the board as raw bytes.
+ * The build stops here when the places of the fields change.
+ * Then change the script too. */
+_Static_assert(offsetof(RobotLoadMeasure, cycles) == 4, "change read_load_measure.py too");
+_Static_assert(offsetof(RobotLoadMeasure, memory) == 72, "change read_load_measure.py too");
+_Static_assert(offsetof(RobotLoadMeasure, bad_line) == 212, "change read_load_measure.py too");
+_Static_assert(sizeof(RobotLoadMeasure) == 632, "change read_load_measure.py too");
 
 /* Board part of the load measurement TEST IMAGE (ROBOT_LOAD_MEASURE=1).
  * The PC tests replace these functions. */

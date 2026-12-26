@@ -19,12 +19,15 @@ Words used here:
 | LPWM | PB1, TIM3_CH4 | PE11, TIM1_CH2 |
 | R_EN | PD0 | PD2 |
 | L_EN | PD1 | PD3 |
-| M+ / M- | Terminals of the right JGB37-520 | Terminals of the left JGB37-520 |
+| M+ | **Red** wire of the right motor | **White** wire of the left motor |
+| M- | **White** wire of the right motor | **Red** wire of the left motor |
 | B+ / B- | Separate motor supply; measure the real voltage | The same |
-| VCC | Logic supply, as marked on this module | The same |
+| VCC | **3V** pin of the Discovery board, not 5V (see "Power and reset") | The same |
 | GND | Common signal ground of the STM32, the module and the supply | The same |
 
 The pins match the code and the CubeMX file. The owner reported that both motors turned in an early test.
+The motor wires differ on purpose: the motors are mounted as mirror images. With this wiring "forward" gave the
+right encoder direction on both wheels (T045, 2026-12-25).
 The names Forward and Reverse do not replace a check of the real direction. Do not swap the wheel sides
 or change the known calibration without a check.
 
@@ -56,7 +59,8 @@ TIM6 is the HAL time base. Do not use it for anything else.
 
 - The checks were done without motor power: both directions, and both encoders at the same time.
 - The numbers are approximate. Do not use the value of one wheel for the other.
-- The highest encoder speed is not checked yet (T046).
+- Encoder speed: measured at 20 % power (about 810 counts per second). At full power about 4400 are expected,
+  the firmware limit is 100000 (T046).
 - PA15 and PB3 are also JTAG/SWO pins. Here TIM2 uses them, so debug over SWD (PA13/PA14).
 - Before you connect an encoder, check its supply voltage and its output type, and if it needs pull-up
   resistors or a level shifter. Do not put an unknown voltage on an STM32 pin.
@@ -65,15 +69,19 @@ Details: [validation.md](specs/001-safe-motor-control/validation.md).
 
 ## Power and reset
 
-The real motor voltage is **NOT confirmed**. 12 V was only discussed, not measured. Measure the supply before
-the first run with motor power and compare it with the motor, the IBT-2 and the load.
+The motors are 12 V, 200 rpm (from the order, 2026-12-24). The supply was about 12 V in T044.
+Measure it before every new setup. It must not be higher than 12 V.
 
 - The motors use a separate motor supply, not the logic supply of the STM32.
-- Check the logic supply of your IBT-2 module, and that its input accepts the 3.3 V signals of the STM32.
-  If it does not, use a level shifter.
+- VCC of both driver modules is on the **3V** pin (owner, 2026-12-24). The logic chip SN74HC244 on the module
+  needs about 3.5 V for a sure High when it gets 5 V, but the STM32 gives only about 3 V. With 3 V supply it
+  needs only about 2.1 V. Checked with 12 V and without motors: both modules
+  switch correctly between DISABLED and BRAKE (T044).
+- The encoder supply is on the **3V** pin too, so the encoder signals are safe for the STM32.
 - Check the common ground and the signal levels of the encoders and drivers.
-- All four EN pins need external pull-downs. They keep EN Low during reset, when the STM32 does not
-  drive the pins yet. Their presence and effect are not measured yet (T044).
+- All four EN pins need pull-downs. They keep EN Low during reset, when the STM32 does not
+  drive the pins yet. The modules have them: 30 kOhm from each EN input to GND, measured without
+  power on 2026-12-24 (about 26 kOhm on 2026-12-13). During reset EN stays at 0.1 V or less (T044).
 - There must be a separate way to cut the motor power.
 - The firmware does not use R_IS / L_IS. So it does not measure the motor current and cannot protect
   the motor from too much current.
@@ -89,7 +97,7 @@ the first run with motor power and compare it with the motor, the IBT-2 and the 
   in the normal build.
 - `Motor_Stop()` and `LeftMotor_Stop()` run before the scheduler starts. They give DISABLED, not BRAKE.
 - A STOP command over the UART selects BRAKE. This was checked on the PC and on the board without motor
-  power (the board answered BRAKE; the pin levels were not measured in that test). **Real braking of a motor is not checked yet** (T045).
+  power (the board answered BRAKE; the pin levels were not measured in that test). In T045 the brake was checked by hand on both wheels: the track is harder to turn. The braking force is not measured.
 - The table is for the usual circuit with two BTS7960 chips. Check that your modules work like this
   before you use motor power.
 - After a fault `Error_Handler()` sets PD0–PD3 Low. The PWM timers may keep running, but the drivers are off.
@@ -112,6 +120,9 @@ the first run with motor power and compare it with the motor, the IBT-2 and the 
 - First motor runs: only by the limited rules **G1**, approved by the owner on 2026-12-24, and only after T044.
   The rules are in the [hardware contract](specs/001-safe-motor-control/contracts/hardware.md).
 - Full acceptance (**G2**) also needs both encoders and a proven limit for the encoder speed.
+
+Step-by-step list for the checks before motor power:
+[T044 electrical check](specs/001-safe-motor-control/measurements/t044-electrical-check.md).
 
 More: [hardware contract](specs/001-safe-motor-control/contracts/hardware.md),
 [specification](specs/001-safe-motor-control/spec.md),

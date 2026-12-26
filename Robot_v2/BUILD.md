@@ -29,7 +29,7 @@ Another image: `./build.ps1 -Preset G0`. The script never flashes the board.
 | `Release` | normal firmware with other optimization. **Do not use it on the board yet**: its timing is not measured | `build/Release/` |
 | `G0` | timing checks with a logic analyzer | `build/G0/` |
 | `FaultInject` | fault checks | `build/FaultInject/` |
-| `Measure` | time and memory measurement on the board (T043), see [LOAD_MEASURE.md](Tests/target/LOAD_MEASURE.md) | `build/Measure/` |
+| `Measure` | time and memory measurement on the board (T043, T046), see [LOAD_MEASURE.md](Tests/target/LOAD_MEASURE.md) | `build/Measure/` |
 
 Each folder has `Robot_v2.elf`, `Robot_v2.bin`, `Robot_v2.hex` and `Robot_v2.map`.
 
